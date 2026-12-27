@@ -117,7 +117,6 @@ void main() {
   group('iOS widget presentation', () {
     testWidgets(
       'showAppUpdateSheet renders SideInstaller & SideStore actions on iOS',
-      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       (WidgetTester tester) async {
         const AppReleaseInfo rel = AppReleaseInfo(
         tag: 'v0.3.0',
@@ -160,11 +159,12 @@ void main() {
       expect(find.text('复制 SideStore 源'), findsOneWidget);
       expect(find.text('下载 IPA'), findsOneWidget);
       expect(find.text('国内加速下载并安装'), findsNothing);
-    });
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
 
     testWidgets(
       'TimetableSettingsPage hides Android widgets/live updates on iOS',
-      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       (WidgetTester tester) async {
         final TimetableController ctrl = TimetableController();
       await tester.pumpWidget(
@@ -184,6 +184,8 @@ void main() {
       );
       expect(find.text('通知权限设置'), findsOneWidget);
       expect(find.text('后台运行设置'), findsNothing);
-    });
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
   });
 }
