@@ -312,17 +312,23 @@ private struct AhpuWeekTimetableWidgetView: View {
 
   @ViewBuilder
   private func emptyWeekPlaceholder(theme: AhpuWidgetTheme) -> some View {
+    let hasGroup = AhpuSharedStore.activeAppGroupId() != nil
     VStack(alignment: .leading, spacing: 6) {
       Text("AHPU Next · 本周总览")
         .font(.system(size: 13, weight: .bold))
         .foregroundColor(theme.accent)
       Spacer()
-      Text("打开 App 同步课表")
+      Text(hasGroup ? "打开 App 同步课表" : "小组件共享容器未就绪")
         .font(.system(size: 14, weight: .semibold))
         .foregroundColor(theme.primaryText)
-      Text("支持 Bento 日程行与彩色周网格两种本周视图")
-        .font(.system(size: 11))
-        .foregroundColor(theme.secondaryText)
+      Text(
+        hasGroup
+          ? "支持 Bento 日程行与彩色周网格两种本周视图"
+          : "请确认使用带 App Group 签名的完整版安装包（模拟器需保留 entitlements 签名）"
+      )
+      .font(.system(size: 11))
+      .foregroundColor(theme.secondaryText)
+      .lineLimit(3)
       Spacer()
     }
   }

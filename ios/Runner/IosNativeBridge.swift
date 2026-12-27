@@ -171,6 +171,7 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
         "osVersion": UIDevice.current.systemVersion,
         "model": UIDevice.current.model,
         "bundleId": Bundle.main.bundleIdentifier ?? "",
+        "widgetStore": AhpuSharedStore.diagnosticInfo(),
       ])
 
     case "getSystemProxy":
@@ -235,6 +236,8 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       let payloadJson = (args?["payloadJson"] as? String) ?? ""
       if !payloadJson.isEmpty {
         AhpuSharedStore.savePayload(payloadJson)
+        WidgetCenter.shared.reloadTimelines(ofKind: "AhpuTimetableWidget")
+        WidgetCenter.shared.reloadTimelines(ofKind: "AhpuWeekTimetableWidget")
         WidgetCenter.shared.reloadAllTimelines()
         IosLiveActivityController.shared.syncFromPayload(payloadJson)
         result(true)

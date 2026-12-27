@@ -25,17 +25,43 @@ enum AhpuSharedStore {
   static let skinStickerFilename = "ahpu_skin_sticker.png"
   static let skinAvatarFilename = "ahpu_skin_avatar.png"
 
-  static func activeAppGroupId() -> String? {
+  /// 收集全部候选 App Group ID：
+  /// 1. 当前 Bundle（主 App 或扩展自身）的 `ALTAppGroups`；
+  /// 2. 若运行在 `.appex` 扩展内，同步读取宿主 `Runner.app` 的 `ALTAppGroups`
+  ///    （SideStore / AltStore / SideInstaller 重签时可能仅改写主 App 的 Info.plist）；
+  /// 3. 默认 `group.com.goesblank.ahpu-next`。
+  static func candidateAppGroupIds() -> [String] {
     var candidates: [String] = []
-    if let altGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] {
-      for g in altGroups where !g.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        candidates.append(g.trimmingCharacters(in: .whitespacesAndNewlines))
+    func appendGroups(from bundle: Bundle?) {
+      guard let groups = bundle?.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] else {
+        return
+      }
+      for raw in groups {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && !candidates.contains(trimmed) {
+          candidates.append(trimmed)
+        }
       }
     }
+
+    appendGroups(from: Bundle.main)
+
+    // 扩展位于 Runner.app/PlugIns/AhpuWidgetExtension.appex，回溯两级读取宿主 App Info.plist
+    if Bundle.main.bundleURL.pathExtension.lowercased() == "appex" {
+      let hostAppUrl = Bundle.main.bundleURL
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+      appendGroups(from: Bundle(url: hostAppUrl))
+    }
+
     if !candidates.contains(defaultGroupId) {
       candidates.append(defaultGroupId)
     }
-    for gid in candidates {
+    return candidates
+  }
+
+  static func activeAppGroupId() -> String? {
+    for gid in candidateAppGroupIds() {
       if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: gid) != nil {
         return gid
       }
@@ -52,21 +78,35 @@ enum AhpuSharedStore {
     if let gid = activeAppGroupId(), let suite = UserDefaults(suiteName: gid) {
       return suite
     }
+    for gid in candidateAppGroupIds() {
+      if let suite = UserDefaults(suiteName: gid) {
+        return suite
+      }
+    }
     return UserDefaults.standard
   }
 
   static func savePayload(_ json: String) {
-    defaults().set(json, forKey: payloadKey)
+    // 1) 写入共享容器文件（跨进程零 cfprefsd 缓存延迟）
     if let dir = containerURL() {
       let file = dir.appendingPathComponent(payloadFilename)
       try? json.data(using: .utf8)?.write(to: file, options: .atomic)
     }
+    // 2) 同步写入全部候选 App Group suite 与本进程标准存储，兼容云端模拟器与侧载环境
+    for gid in candidateAppGroupIds() {
+      if let suite = UserDefaults(suiteName: gid) {
+        suite.set(json, forKey: payloadKey)
+        suite.synchronize()
+      }
+    }
+    UserDefaults.standard.set(json, forKey: payloadKey)
     #if canImport(UIKit)
     syncSkinVisualAssets(fromPayloadJson: json)
     #endif
   }
 
   static func loadPayload() -> String? {
+    // 1) 优先读取共享容器 JSON 文件
     if let dir = containerURL() {
       let file = dir.appendingPathComponent(payloadFilename)
       if let data = try? Data(contentsOf: file),
@@ -75,7 +115,34 @@ enum AhpuSharedStore {
         return text
       }
     }
-    return defaults().string(forKey: payloadKey)
+    // 2) 依次检索全部候选 App Group UserDefaults suite
+    for gid in candidateAppGroupIds() {
+      if let suite = UserDefaults(suiteName: gid),
+         let text = suite.string(forKey: payloadKey),
+         !text.isEmpty {
+        return text
+      }
+    }
+    // 3) 兜底回退当前进程标准存储
+    if let text = UserDefaults.standard.string(forKey: payloadKey), !text.isEmpty {
+      return text
+    }
+    return nil
+  }
+
+  static func diagnosticInfo() -> [String: Any] {
+    let active = activeAppGroupId()
+    let dir = containerURL()
+    let fileExists = dir.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent(payloadFilename).path) } ?? false
+    let payload = loadPayload()
+    return [
+      "activeGroupId": active ?? "",
+      "candidates": candidateAppGroupIds(),
+      "hasContainer": dir != nil,
+      "hasPayloadFile": fileExists,
+      "hasPayload": payload != nil,
+      "payloadBytes": payload?.utf8.count ?? 0,
+    ]
   }
 
   static func getDismissedEventKey() -> String {

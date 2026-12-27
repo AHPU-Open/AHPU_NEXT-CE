@@ -256,17 +256,20 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     }
   }
 
+  void _syncWidgetsNow() {
+    _widgetSyncTimer?.cancel();
+    final String payload = encodeWidgetSyncPayload(
+      timetable: _timetableController,
+      weather: _weatherController,
+      themeConfig: _themeController.config,
+      electricity: _electricityController,
+    );
+    unawaited(NativeBridge.instance.syncWidgets(payload));
+  }
+
   void _scheduleWidgetSync() {
     _widgetSyncTimer?.cancel();
-    _widgetSyncTimer = Timer(const Duration(milliseconds: 120), () {
-      final String payload = encodeWidgetSyncPayload(
-        timetable: _timetableController,
-        weather: _weatherController,
-        themeConfig: _themeController.config,
-        electricity: _electricityController,
-      );
-      unawaited(NativeBridge.instance.syncWidgets(payload));
-    });
+    _widgetSyncTimer = Timer(const Duration(milliseconds: 120), _syncWidgetsNow);
   }
 
   void _persistTheme() {
@@ -279,7 +282,11 @@ class _AhpuNextAppState extends State<AhpuNextApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && widget.autoRefreshWeather) {
       unawaited(_weatherController.refresh());
-      _scheduleWidgetSync();
+      _syncWidgetsNow();
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      // 上划回桌面看小组件瞬间立刻刷盘并触发 WidgetCenter.reloadAllTimelines
+      _syncWidgetsNow();
     }
   }
 

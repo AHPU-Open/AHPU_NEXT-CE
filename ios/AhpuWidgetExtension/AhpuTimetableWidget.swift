@@ -1110,17 +1110,23 @@ private struct AhpuTimetableWidgetView: View {
 
   @ViewBuilder
   private func emptyPlaceholder(theme: AhpuWidgetTheme) -> some View {
+    let hasGroup = AhpuSharedStore.activeAppGroupId() != nil
     VStack(alignment: .leading, spacing: 6) {
       Text("AHPU Next")
         .font(.system(size: 13, weight: .bold))
         .foregroundColor(theme.accent)
       Spacer()
-      Text("打开 App 同步课表")
+      Text(hasGroup ? "打开 App 同步课表" : "小组件共享容器未就绪")
         .font(.system(size: 13, weight: .semibold))
         .foregroundColor(theme.primaryText)
-      Text("同步后自动展示今日课表、考试与校园天气")
-        .font(.system(size: 11))
-        .foregroundColor(theme.secondaryText)
+      Text(
+        hasGroup
+          ? "打开一次 App 后自动展示课表、考试与校园天气"
+          : "请确认使用带 App Group 签名的完整版安装包（模拟器需保留 entitlements 签名）"
+      )
+      .font(.system(size: 11))
+      .foregroundColor(theme.secondaryText)
+      .lineLimit(3)
       Spacer()
     }
   }

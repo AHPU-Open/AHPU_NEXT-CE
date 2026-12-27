@@ -310,7 +310,25 @@ jobs:
         run: |
           set -euo pipefail
           flutter build ios --simulator --debug --dart-define=APP_CHANNEL=ci
-          test -d build/ios/iphonesimulator/Runner.app
+          SIM_APP="build/ios/iphonesimulator/Runner.app"
+          SIM_EXT="$SIM_APP/PlugIns/AhpuWidgetExtension.appex"
+          test -d "$SIM_APP"
+          test -d "$SIM_EXT"
+
+          # flutter build ios --simulator 在无团队签名时可能跳过 entitlements 注入，
+          # 导致 iOS 17-26 模拟器 containerURL(forSecurityApplicationGroupIdentifier:) 返回 nil。
+          # 显式按「内层扩展 → 外层主 App」顺序 ad-hoc 写入 App Group entitlements 并强校验：
+          codesign --force --sign - \
+            --entitlements ios/AhpuWidgetExtension/AhpuWidgetExtension.entitlements \
+            "$SIM_EXT"
+          codesign --force --sign - \
+            --entitlements ios/Runner/Runner.entitlements \
+            "$SIM_APP"
+
+          codesign -d --entitlements :- "$SIM_EXT" 2>&1 | grep -q "group.com.goesblank.ahpu-next"
+          codesign -d --entitlements :- "$SIM_APP" 2>&1 | grep -q "group.com.goesblank.ahpu-next"
+          echo "OK: iOS Simulator Runner.app & AhpuWidgetExtension.appex embedded App Group entitlements."
+
           (cd build/ios/iphonesimulator && zip -qry "$RUNNER_TEMP/ahpu-next-ios-simulator.zip" Runner.app)
           ls -lh "$RUNNER_TEMP/ahpu-next-ios-simulator.zip"
 

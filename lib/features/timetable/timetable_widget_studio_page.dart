@@ -123,12 +123,17 @@ class _TimetableWidgetSettingsPageState
           SnackBar(content: Text('已请求添加 $display 桌面小组件，请在系统弹窗中确认')),
         );
       } else {
+        final bool isIos = Theme.of(context).platform == TargetPlatform.iOS;
         await showDialog<void>(
           context: context,
           builder: (BuildContext ctx) => AlertDialog(
-            title: const Text('手动添加到桌面'),
+            title: Text(isIos ? '添加到 iPhone / iPad 主屏幕' : '手动添加到桌面'),
             content: Text(
-              '当前系统桌面暂不支持应用内一键固定。请返回手机桌面，长按空白处 → 点击「添加小组件 / 窗口小工具」→ 找到「AHPU Next」并拖入 $display 小组件。',
+              isIos
+                  ? '已将最新课表与样式同步至桌面小组件。\n\n'
+                        '请返回主屏幕，长按空白处 → 点击左上角「编辑 / +」→「添加小组件」→ 搜索「AHPU Next」，'
+                        '按需添加「AHPU Next 课表」（小/中/大号）或「AHPU Next 本周总览」。'
+                  : '当前系统桌面暂不支持应用内一键固定。请返回手机桌面，长按空白处 → 点击「添加小组件 / 窗口小工具」→ 找到「AHPU Next」并拖入 $display 小组件。',
             ),
             actions: <Widget>[
               FilledButton(
@@ -366,7 +371,9 @@ class _TimetableWidgetSettingsPageState
                       )
                     : const Icon(Icons.add_to_home_screen_rounded, size: 18),
                 label: Text(
-                  '一键添加到桌面（$sizeDisplay）',
+                  Theme.of(context).platform == TargetPlatform.iOS
+                      ? '立即同步并查看添加指引'
+                      : '一键添加到桌面（$sizeDisplay）',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
