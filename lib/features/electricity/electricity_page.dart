@@ -10,7 +10,6 @@ import '../../core/auth/ahpu_auth_engine.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
-import '../../core/native/native_bridge.dart';
 import '../../core/native/platform_helpers.dart';
 import 'electricity_controller.dart';
 import 'electricity_models.dart';
