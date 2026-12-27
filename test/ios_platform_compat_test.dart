@@ -136,7 +136,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          theme: PrismTheme.light(),
+          theme: PrismTheme.build(brightness: Brightness.light),
           home: Builder(
             builder: (BuildContext context) {
               return Scaffold(
@@ -177,7 +177,7 @@ void main() {
       final TimetableController ctrl = TimetableController();
       await tester.pumpWidget(
         MaterialApp(
-          theme: PrismTheme.light(),
+          theme: PrismTheme.build(brightness: Brightness.light),
           home: TimetableSettingsPage(controller: ctrl),
         ),
       );
