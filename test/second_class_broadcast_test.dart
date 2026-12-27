@@ -411,7 +411,6 @@ void main() {
       await tester.pumpAndSettle();
 
       final Finder tile = find.text('二课可报名活动主动播报');
-      await tester.scrollUntilVisible(tile, 200);
       expect(tile, findsOneWidget);
       expect(scCtrl.broadcastSettings.enabled, isTrue);
 
@@ -419,6 +418,8 @@ void main() {
         of: find.ancestor(of: tile, matching: find.byType(PrismListTile)),
         matching: find.byType(Switch),
       );
+      await tester.ensureVisible(switchFinder);
+      await tester.pumpAndSettle();
       await tester.tap(switchFinder);
       await tester.pumpAndSettle();
       expect(scCtrl.broadcastSettings.enabled, isFalse);
