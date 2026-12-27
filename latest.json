@@ -1,0 +1,16 @@
+{
+  "tag": "v0.3.1",
+  "version": "0.3.1",
+  "name": "AHPU Next CE v0.3.1",
+  "body": "**社区版（CE）功能增强：新增「第二课堂最新可报名活动系统通知提醒与播报」**：支持在冷启动、首次绑定、切回前台及前台定时轮询时静默探测符合当前学生资格的新可报名二课活动，以 Android 高优先级系统通知横幅弹出提醒，点击直达二课「可报名」频道并展开一键报名清单。\n\n### 重要新增\n- **二课可报名活动系统通知提醒与播报**：\n  - 接入 Android 原生高优先级通知通道（`二课可报名活动提醒`，`IMPORTANCE_HIGH` 横幅弹出，支持多条活动 `InboxStyle` 折叠展示），独立于版本更新检查异步运行，绝不因更新探测阻塞或页面切换被丢弃；\n  - 对齐活动广场「可报名」筛选口径（优先展示当前已开放报名活动，兼顾即将开放报名的新活动），内置 **30 分钟冷却节流**、**按学号隔离的已读去重（上限 200 条）** 与 **今日不再提示**（次日零点自动恢复），通知权限未开时平滑回落至应用内 Prism 底部弹窗；\n  - 点击系统通知直接跳转「第二课堂 → 活动广场（可报名）」并展开活动清单，支持点击进详情页、**一键报名**（需提交材料的活动自动引导至详情页）；在第二课堂顶栏与「我的 → 个性化与体验 → 二课可报名活动通知提醒」均提供手动立即检测并发送系统通知提醒的入口。\n- **社区版（CE）Android 独立发布流程优化**：\n  - CI 与 Release 工作流默认聚焦 Android 构建与验证（可通过 `ENABLE_IOS_CI=true` 按需开启 iOS 构建），确保社区版发布链路稳定快捷。\n\nSHA-256: `3e6fee87d88e70bb1e4dbea6aee880664a787b79a451bce0ec4b75d0224fc41b`",
+  "publishedAt": "2026-12-27T16:13:02Z",
+  "apkUrl": "https://github.com/AHPU-Open/AHPU_NEXT-CE/releases/download/v0.3.1/app-release.apk",
+  "htmlUrl": "https://github.com/AHPU-Open/AHPU_NEXT-CE/releases/tag/v0.3.1",
+  "sha256": "3e6fee87d88e70bb1e4dbea6aee880664a787b79a451bce0ec4b75d0224fc41b",
+  "sizeBytes": 33739548,
+  "isPrerelease": false,
+  "mirrors": [
+    "https://gh-proxy.com/",
+    "https://ghproxy.net/"
+  ]
+}
