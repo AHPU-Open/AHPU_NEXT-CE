@@ -82,6 +82,29 @@ void main() {
       }
     }
 
+    // 进入「灵动岛与课表实况」页
+    final Finder liveEntry = find.text('灵动岛与课表实况');
+    if (liveEntry.evaluate().isNotEmpty) {
+      await tester.tap(liveEntry.first);
+      await _pumpFrames(tester, count: 8);
+      expect(tester.takeException(), isNull);
+      await binding.takeScreenshot('06_live_island');
+
+      final Finder backBtn2 = find.byTooltip('Back');
+      if (backBtn2.evaluate().isNotEmpty) {
+        await tester.tap(backBtn2.first);
+        await _pumpFrames(tester, count: 6);
+      } else {
+        final NavigatorState nav = tester.state<NavigatorState>(
+          find.byType(Navigator).first,
+        );
+        if (nav.canPop()) {
+          nav.pop();
+          await _pumpFrames(tester, count: 6);
+        }
+      }
+    }
+
     // 滚动并进入「关于 AHPU Next」页
     final Finder scrollables = find.byType(Scrollable);
     if (scrollables.evaluate().isNotEmpty) {

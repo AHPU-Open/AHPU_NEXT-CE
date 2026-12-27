@@ -9,6 +9,7 @@ on:
       - 'ios/**'
       - 'integration_test/**'
       - 'test_driver/**'
+      - 'tools/patch_ios_xcodeproj.rb'
       - '.github/workflows/ios-simulator-test.yml'
 
 permissions:
@@ -97,7 +98,15 @@ jobs:
             fi
             sleep 2
           done
-          sleep 8
+          # 等待 SpringBoard 与 PlugInKit 就绪，避免安装含 WidgetKit .appex 的包时 simctl 阻塞
+          for i in $(seq 1 45); do
+            if xcrun simctl spawn "$SIM_UDID" launchctl list 2>/dev/null | grep -q "com.apple.SpringBoard"; then
+              echo "SpringBoard ready after $((i * 2))s."
+              break
+            fi
+            sleep 2
+          done
+          sleep 6
           xcrun simctl status_bar "$SIM_UDID" override \
             --time "9:41" \
             --dataNetwork wifi \
@@ -110,12 +119,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p screenshots
-          flutter drive \
-            --driver=test_driver/screenshot_driver.dart \
-            --target=integration_test/ios_smoke_screenshot_test.dart \
-            -d "$SIM_UDID" \
-            --no-pub \
-            --dart-define=APP_CHANNEL=ci
+          python3 - <<'PY'
+          import os, subprocess, sys
+
+          udid = os.environ["SIM_UDID"]
+          cmd = [
+              "flutter", "drive",
+              "--driver=test_driver/screenshot_driver.dart",
+              "--target=integration_test/ios_smoke_screenshot_test.dart",
+              "-d", udid,
+              "--no-pub",
+              "--dart-define=APP_CHANNEL=ci",
+          ]
+          print("Running:", " ".join(cmd), flush=True)
+          try:
+              proc = subprocess.run(cmd, timeout=780)
+              sys.exit(proc.returncode)
+          except subprocess.TimeoutExpired:
+              print("ERROR: flutter drive timed out after 780s", file=sys.stderr, flush=True)
+              sys.exit(124)
+          PY
           xcrun simctl io "$SIM_UDID" screenshot screenshots/99_simctl_device_frame.png || true
           ls -lh screenshots/
 
