@@ -291,7 +291,7 @@ def build_sample_fixture() -> dict:
 def run_swift_verification(fixture_path: pathlib.Path) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = pathlib.Path(tmp)
-        driver = tmp_dir / "verify_driver.swift"
+        driver = tmp_dir / "main.swift"
         binary = tmp_dir / "verify_driver"
         driver.write_text(SWIFT_DRIVER_SOURCE, encoding="utf-8")
 
