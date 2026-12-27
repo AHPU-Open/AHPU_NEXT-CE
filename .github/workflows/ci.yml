@@ -88,6 +88,7 @@ jobs:
         run: |
           python3 tools/check_theme_guards.py
           python3 tools/inject_ios_ats.py --self-test
+          python3 tools/generate_altstore_source.py --self-test
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -257,6 +258,14 @@ jobs:
           cp -R "$APP_DIR" "$STAGE_DIR/Payload/Runner.app"
           (cd "$STAGE_DIR" && zip -qry "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa" Payload)
           ls -lh "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa"
+
+          BASE_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)"
+          python3 tools/generate_altstore_source.py \
+            --tag "v${BASE_VERSION}" \
+            --repo "${{ github.repository }}" \
+            --ipa "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa" \
+            --out-direct "$RUNNER_TEMP/altstore-source.json" \
+            --out-cn "$RUNNER_TEMP/altstore-source-cn.json"
 
       - name: Build iOS Simulator app (for Appetize.io / simulator inspection)
         run: |

@@ -1,0 +1,128 @@
+name: iOS Simulator Smoke & Screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'ios/**'
+      - 'integration_test/**'
+      - 'test_driver/**'
+      - '.github/workflows/ios-simulator-test.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-sim-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-simulator-smoke:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Register & verify Runner.xcodeproj
+        run: |
+          set -euo pipefail
+          if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
+            POD_RUBY="$(find /opt/homebrew/Cellar/cocoapods /usr/local/Cellar/cocoapods -name 'xcodeproj.rb' 2>/dev/null | head -n 1 || true)"
+            if [ -n "$POD_RUBY" ]; then
+              LIB_DIR="$(dirname "$POD_RUBY")"
+              GEM_ROOT="$(dirname "$(dirname "$LIB_DIR")")"
+              export GEM_PATH="${GEM_ROOT}:${GEM_PATH:-}"
+            fi
+          fi
+          if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
+            gem install --user-install xcodeproj --no-document
+            export GEM_PATH="$(ruby -e 'print Gem.user_dir'):${GEM_PATH:-}"
+          fi
+          ruby tools/patch_ios_xcodeproj.rb
+          ruby tools/patch_ios_xcodeproj.rb --verify
+
+      - name: Inject iOS ATS cleartext exceptions (build-time only)
+        run: python3 tools/inject_ios_ats.py --plist ios/Runner/Info.plist
+
+      - name: Boot latest available iPhone Simulator & normalize status bar
+        run: |
+          set -euo pipefail
+          SIM_UDID="$(python3 - <<'PY'
+          import json, subprocess, sys
+
+          raw = subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "-j"],
+              text=True,
+          )
+          data = json.loads(raw)
+          devices_map = data.get("devices", {})
+
+          # 按 iOS Runtime 版本降序优先匹配 iPhone 16 / iPhone 15 / 任意 iPhone
+          ios_runtimes = sorted(
+              [k for k in devices_map.keys() if "iOS" in k],
+              reverse=True,
+          )
+          preferred = ("iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15", "iPhone")
+          for runtime in ios_runtimes:
+              devs = [d for d in devices_map.get(runtime, []) if d.get("isAvailable")]
+              for pref in preferred:
+                  for d in devs:
+                      if pref in d.get("name", ""):
+                          print(d["udid"])
+                          sys.exit(0)
+          sys.exit(1)
+          PY
+          )"
+          echo "Selected simulator UDID: $SIM_UDID"
+          echo "SIM_UDID=$SIM_UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl status_bar "$SIM_UDID" override \
+            --time "9:41" \
+            --dataNetwork wifi \
+            --wifiBars 3 \
+            --cellularBars 4 \
+            --batteryState charged \
+            --batteryLevel 100
+
+      - name: Run integration smoke test & capture screenshots
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots
+          flutter drive \
+            --driver=test_driver/screenshot_driver.dart \
+            --target=integration_test/ios_smoke_screenshot_test.dart \
+            -d "$SIM_UDID" \
+            --no-pub \
+            --dart-define=APP_CHANNEL=ci
+          xcrun simctl io "$SIM_UDID" screenshot screenshots/99_simctl_device_frame.png || true
+          ls -lh screenshots/
+
+      - name: Capture simulator crash logs on failure
+        if: failure()
+        run: |
+          mkdir -p screenshots
+          xcrun simctl io "$SIM_UDID" screenshot screenshots/99_failure_screen.png || true
+          xcrun simctl spawn "$SIM_UDID" log show --last 3m --style compact \
+            --predicate 'process == "Runner"' > screenshots/simulator_runner.log 2>&1 || true
+
+      - name: Upload iOS Simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ahpu-next-ios-simulator-screenshots
+          path: screenshots/
+          retention-days: 14

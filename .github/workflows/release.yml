@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  build-release:
+  build-android:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -35,6 +35,12 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Static guards
+        run: |
+          python3 tools/check_theme_guards.py
+          python3 tools/inject_ios_ats.py --self-test
+          python3 tools/generate_altstore_source.py --self-test
 
       - name: Analyze Dart code
         run: flutter analyze
@@ -138,16 +144,109 @@ jobs:
           PY
           rm -rf "$TMP_DEX"
 
-      - name: Generate domestic update manifest (latest.json)
-        id: manifest
+      - name: Upload Release APK artifact for publishing
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Register & verify Runner.xcodeproj
+        run: |
+          set -euo pipefail
+          if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
+            POD_RUBY="$(find /opt/homebrew/Cellar/cocoapods /usr/local/Cellar/cocoapods -name 'xcodeproj.rb' 2>/dev/null | head -n 1 || true)"
+            if [ -n "$POD_RUBY" ]; then
+              LIB_DIR="$(dirname "$POD_RUBY")"
+              GEM_ROOT="$(dirname "$(dirname "$LIB_DIR")")"
+              export GEM_PATH="${GEM_ROOT}:${GEM_PATH:-}"
+            fi
+          fi
+          if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
+            gem install --user-install xcodeproj --no-document
+            export GEM_PATH="$(ruby -e 'print Gem.user_dir'):${GEM_PATH:-}"
+          fi
+          ruby tools/patch_ios_xcodeproj.rb
+          ruby tools/patch_ios_xcodeproj.rb --verify
+
+      - name: Inject iOS ATS cleartext exceptions (build-time only)
+        run: python3 tools/inject_ios_ats.py --plist ios/Runner/Info.plist
+
+      - name: Build unsigned arm64 Release iOS app
+        run: |
+          set -euo pipefail
+          flutter build ios --release --no-codesign --dart-define=APP_CHANNEL=release
+
+      - name: Package & verify unsigned Release IPA
+        run: |
+          set -euo pipefail
+          APP_DIR="build/ios/iphoneos/Runner.app"
+          test -d "$APP_DIR"
+          file "$APP_DIR/Runner" | grep -q 'arm64'
+
+          STAGE_DIR="$RUNNER_TEMP/ipa_stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+          cp -R "$APP_DIR" "$STAGE_DIR/Payload/Runner.app"
+          (cd "$STAGE_DIR" && zip -qry "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa"
+
+      - name: Upload Release IPA artifact for publishing
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-ios-ipa
+          path: ${{ runner.temp }}/ahpu-next-ios-unsigned.ipa
+          retention-days: 1
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download Android APK & iOS IPA artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: release-artifacts
+
+      - name: Generate manifests (latest.json + AltStore/SideStore dual sources)
         env:
           TAG_NAME: ${{ github.ref_name }}
           REPO_SLUG: ${{ github.repository }}
         run: |
-          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
-          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
-          SIZE_BYTES=$(stat -c%s "$APK_PATH")
+          set -euo pipefail
+          APK_PATH="release-artifacts/release-android-apk/app-release.apk"
+          IPA_PATH="release-artifacts/release-ios-ipa/ahpu-next-ios-unsigned.ipa"
+          test -f "$APK_PATH"
+          test -f "$IPA_PATH"
+
+          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          APK_SIZE=$(stat -c%s "$APK_PATH")
+          IPA_SHA256=$(sha256sum "$IPA_PATH" | awk '{print $1}')
+          IPA_SIZE=$(stat -c%s "$IPA_PATH")
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
           python3 tools/extract_changelog.py \
             --tag "$TAG_NAME" \
             --changelog CHANGELOG.md \
@@ -155,9 +254,10 @@ jobs:
           python3 tools/extract_changelog.py \
             --tag "$TAG_NAME" \
             --changelog CHANGELOG.md \
-            --sha256 "$SHA256" \
-            --size-bytes "$SIZE_BYTES" \
+            --sha256 "$APK_SHA256" \
+            --size-bytes "$APK_SIZE" \
             --out release_body.md
+
           if [ -s release_notes_raw.md ]; then
             NOTES=$(cat release_notes_raw.md)
           else
@@ -167,19 +267,42 @@ jobs:
             else
               NOTES=$(git log --pretty=format:"- %s" -n 15)
             fi
-            printf '%s\n\nSHA-256: `%s`\n' "$NOTES" "$SHA256" > release_body.md
+            printf '%s\n\nSHA-256: `%s`\n' "$NOTES" "$APK_SHA256" > release_body.md
           fi
-          export SHA256 SIZE_BYTES PUBLISHED_AT NOTES
+
+          # 追加 iOS 未签名 IPA 校验与侧载指引至 Release 正文
+          {
+            echo ""
+            echo "### iOS 未签名侧载版（iOS 15.0+）"
+            echo "- 安装包：\`ahpu-next-ios-unsigned.ipa\`（$((IPA_SIZE / 1024 / 1024)) MB）"
+            echo "- IPA SHA-256：\`${IPA_SHA256}\`"
+            echo "- SideStore / AltStore 国内加速源：\`https://fastly.jsdelivr.net/gh/${REPO_SLUG}@release-meta/altstore-source-cn.json\`"
+            echo "- 完整安装与 SideInstaller 分流教程见 [docs/IOS_INSTALL_GUIDE.md](https://github.com/${REPO_SLUG}/blob/main/docs/IOS_INSTALL_GUIDE.md)"
+          } >> release_body.md
+
+          # 生成并严格比对 Info.plist version/buildVersion 的直连 + 国内双份 AltStore 订阅源
+          python3 tools/generate_altstore_source.py \
+            --tag "$TAG_NAME" \
+            --repo "$REPO_SLUG" \
+            --ipa "$IPA_PATH" \
+            --notes-file release_notes_raw.md \
+            --published-at "$PUBLISHED_AT" \
+            --out-direct altstore-source.json \
+            --out-cn altstore-source-cn.json
+
+          export APK_SHA256 APK_SIZE IPA_SHA256 IPA_SIZE PUBLISHED_AT NOTES
           python3 - <<'PY'
           import json, os
 
           tag = os.environ["TAG_NAME"].strip()
           repo = os.environ["REPO_SLUG"].strip()
-          sha = os.environ["SHA256"].strip().lower()
-          size = int(os.environ["SIZE_BYTES"])
+          apk_sha = os.environ["APK_SHA256"].strip().lower()
+          apk_size = int(os.environ["APK_SIZE"])
+          ipa_sha = os.environ["IPA_SHA256"].strip().lower()
+          ipa_size = int(os.environ["IPA_SIZE"])
           pub = os.environ["PUBLISHED_AT"].strip()
           notes = os.environ.get("NOTES", "").strip()
-          body = f"{notes}\n\nSHA-256: `{sha}`" if notes else f"SHA-256: `{sha}`"
+          body = f"{notes}\n\nSHA-256: `{apk_sha}`" if notes else f"SHA-256: `{apk_sha}`"
 
           manifest = {
               "tag": tag,
@@ -189,8 +312,13 @@ jobs:
               "publishedAt": pub,
               "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/app-release.apk",
               "htmlUrl": f"https://github.com/{repo}/releases/tag/{tag}",
-              "sha256": sha,
-              "sizeBytes": size,
+              "sha256": apk_sha,
+              "sizeBytes": apk_size,
+              "ipaUrl": f"https://github.com/{repo}/releases/download/{tag}/ahpu-next-ios-unsigned.ipa",
+              "ipaSha256": ipa_sha,
+              "ipaSizeBytes": ipa_size,
+              "altStoreSourceUrl": f"https://cdn.jsdelivr.net/gh/{repo}@release-meta/altstore-source.json",
+              "altStoreSourceCnUrl": f"https://fastly.jsdelivr.net/gh/{repo}@release-meta/altstore-source-cn.json",
               "isPrerelease": "-" in tag,
               "mirrors": [
                   "https://gh-proxy.com/",
@@ -210,24 +338,29 @@ jobs:
           body_path: release_body.md
           generate_release_notes: false
           files: |
-            build/app/outputs/flutter-apk/app-release.apk
+            release-artifacts/release-android-apk/app-release.apk
+            release-artifacts/release-ios-ipa/ahpu-next-ios-unsigned.ipa
             latest.json
+            altstore-source.json
+            altstore-source-cn.json
 
-      - name: Sync latest.json to release-meta branch & purge CDN
+      - name: Sync manifests to release-meta branch & purge CDN
         env:
           REPO_SLUG: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TMP_DIR=$(mktemp -d)
-          cp latest.json "$TMP_DIR/latest.json"
+          cp latest.json altstore-source.json altstore-source-cn.json "$TMP_DIR/"
           cd "$TMP_DIR"
           git init -b release-meta
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add latest.json
-          git commit -m "chore(release): update latest.json for ${TAG_NAME}"
+          git add latest.json altstore-source.json altstore-source-cn.json
+          git commit -m "chore(release): update Android & iOS manifests for ${TAG_NAME}"
           git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${REPO_SLUG}.git"
           git push --force origin release-meta
-          curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@release-meta/latest.json" || true
-          curl -fsSL "https://fastly.jsdelivr.net/gh/${REPO_SLUG}@release-meta/latest.json" >/dev/null || true
+          for f in latest.json altstore-source.json altstore-source-cn.json; do
+            curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@release-meta/${f}" || true
+            curl -fsSL "https://fastly.jsdelivr.net/gh/${REPO_SLUG}@release-meta/${f}" >/dev/null || true
+          done

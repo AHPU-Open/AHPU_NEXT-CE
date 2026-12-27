@@ -2,7 +2,7 @@
 
 # AHPU Next
 
-**安徽工程大学第三方开源原生校园客户端（Flutter + Android Jetpack Glance）**
+**安徽工程大学第三方开源原生校园客户端（Flutter + Android Jetpack Glance + iOS Swift）**
 
 零第三方中转服务器 · 凭据仅存本机 · 零定位零相机权限 · 校内外无感自动切换 · 100% 全站皮肤引擎
 
@@ -11,7 +11,7 @@
 [![CI](https://img.shields.io/github/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/goesblank/AHPU_NEXT/actions/workflows/ci.yml)
 [![Discussions](https://img.shields.io/github/discussions/goesblank/AHPU_NEXT?label=Discussions&color=7C3AED)](https://github.com/goesblank/AHPU_NEXT/discussions)
 [![QQ Group](https://img.shields.io/badge/QQ%20群-190749704-12B7F5)](https://github.com/goesblank/AHPU_NEXT#qq-%E4%BA%A4%E6%B5%81%E7%BE%A4)
-[![Platform](https://img.shields.io/badge/Platform-Android%20(arm64)-10B981)](https://github.com/goesblank/AHPU_NEXT/releases)
+[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20(Beta)-10B981)](https://github.com/goesblank/AHPU_NEXT/releases)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47.4-02569B)](https://flutter.dev)
 
 </div>
@@ -76,9 +76,12 @@
 
 ## 下载与安装
 
-- **正式版下载**：前往 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest) 获取最新 `app-release.apk`（Android 7.0+，`arm64-v8a`）。
-- **应用内国内多源加速更新**：支持「我的 → 关于 → 检查更新」与通知栏后台下载；开启 VPN 时自动双路由并发探测并自动屏蔽滞后 CDN 缓存，支持跨多版本一次直达最新正式版；下载后**强制执行 APK 魔数与 64 位 SHA-256 完整性校验**再唤起系统安装器。
-- **永久统一签名**：正式版始终使用同一独立 RSA-2048 Release 签名密钥构建，跨版本升级直接覆盖安装，完整保留本机登录状态、缓存与已安装皮肤。
+- **Android 正式版下载**：前往 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest) 获取最新 `app-release.apk`（Android 7.0+，`arm64-v8a`）。
+- **iOS 未签名侧载版（iOS 15.0+）**：前往 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest) 获取 `ahpu-next-ios-unsigned.ipa`，或通过 **SideStore / SideInstaller / Sideloadly / TrollStore** 安装更新，详见 **[iOS 安装与无设备云测指南](docs/IOS_INSTALL_GUIDE.md)**（内置 SideStore 国内加速源与防钓鱼安全指引）。
+  - SideStore 国内加速源：`https://fastly.jsdelivr.net/gh/goesblank/AHPU_NEXT@release-meta/altstore-source-cn.json`
+  - SideStore 官方直连源：`https://cdn.jsdelivr.net/gh/goesblank/AHPU_NEXT@release-meta/altstore-source.json`
+- **应用内国内多源加速更新**：Android 端支持「我的 → 关于 → 检查更新」与通知栏后台下载、跨多版本直达最新正式版及强制 SHA-256 校验；iOS 端自动展示 IPA 校验信息，支持跳转官方 SideInstaller 一键安装与一键复制 SideStore 国内订阅源。
+- **永久统一签名（Android）**：正式版始终使用同一独立 RSA-2048 Release 签名密钥构建，跨版本升级直接覆盖安装，完整保留本机登录状态、缓存与已安装皮肤。
 
 ---
 
@@ -101,7 +104,7 @@
 
 ## 隐私、安全与净室合规
 
-- **本地优先 · 零第三方中转**：统一身份认证凭据仅通过 Android Keystore 加密保存于本机，业务请求直连校园官方服务或校园 WebVPN，详见 [PRIVACY.md](PRIVACY.md)。
+- **本地优先 · 零第三方中转**：统一身份认证凭据仅通过 Android Keystore / iOS Keychain 加密保存于本机，业务请求直连校园官方服务或校园 WebVPN，详见 [PRIVACY.md](PRIVACY.md)。
 - **最小权限原则（零定位 · 零相机 · 零存储权限）**：不申请定位、相机或外部存储读写权限；天气使用固定双校区坐标，文件/皮肤导入全面采用 Android 原生 SAF（`ACTION_OPEN_DOCUMENT`）。
 - **严格净室 CI 护栏**：仓库静态扫描强制校验零明文校园域名与内网 IP（统一经十六进制配置读取）、零跨 feature 直接互引、零裸 `print`/`debugPrint` 以及统一 `PrismPageScaffold` 主题防覆盖规则。
 - **可控脱敏日志**：诊断日志默认关闭（在「关于」页连点版本号 5 次解锁），导出内容自动脱敏学号、Cookie、Token 与票据；安全问题披露请参阅 [SECURITY.md](SECURITY.md)。
@@ -114,6 +117,7 @@
 
 | 文档 | 说明 |
 | :--- | :--- |
+| [iOS 版安装、侧载更新与云测指南](docs/IOS_INSTALL_GUIDE.md) | SideStore / SideInstaller 分流、国内双源、LiveContainer 限制与开源云真机申请 |
 | [开发者 5 分钟架构导览](docs/ARCHITECTURE.md) | 整体三层依赖边界、目录速查与离线单测说明 |
 | [跨会话项目交接与踩坑指南](docs/PROJECT_HANDOFF.md) | `v0.2.0` 全景架构快照、Dart/Android 关键避坑清单、CI/发版链路与下阶段规划 |
 | [统一主题与皮肤开发规范](docs/THEME_DESIGN_SPEC.md) | UI 防覆盖 5 条铁律、槽位规格与 Android 原生联动红线 |
