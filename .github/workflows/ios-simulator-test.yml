@@ -89,14 +89,22 @@ jobs:
           echo "Selected simulator UDID: $SIM_UDID"
           echo "SIM_UDID=$SIM_UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$SIM_UDID" || true
-          xcrun simctl bootstatus "$SIM_UDID" -b
+          open -g -a Simulator --args -CurrentDeviceUDID "$SIM_UDID" || true
+          for i in $(seq 1 45); do
+            if xcrun simctl list devices | grep -F "$SIM_UDID" | grep -q "(Booted)"; then
+              echo "Simulator booted after $((i * 2))s."
+              break
+            fi
+            sleep 2
+          done
+          sleep 8
           xcrun simctl status_bar "$SIM_UDID" override \
             --time "9:41" \
             --dataNetwork wifi \
             --wifiBars 3 \
             --cellularBars 4 \
             --batteryState charged \
-            --batteryLevel 100
+            --batteryLevel 100 || true
 
       - name: Run integration smoke test & capture screenshots
         run: |
