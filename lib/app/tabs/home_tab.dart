@@ -13,9 +13,6 @@ import '../../features/bulletin/bulletin_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
 import '../../features/electricity/electricity_models.dart';
 import '../../features/electricity/electricity_page.dart';
-import '../../features/second_class/second_class_broadcast_sheet.dart';
-import '../../features/second_class/second_class_controller.dart';
-import '../../features/second_class/second_class_models.dart';
 import '../../features/timetable/timetable_addons_models.dart';
 import '../../features/timetable/timetable_addons_store.dart';
 import '../../features/timetable/timetable_controller.dart';
@@ -53,10 +50,8 @@ class HomeTab extends StatefulWidget {
     required this.timetableController,
     required this.bulletinController,
     required this.useFloatingDock,
-    this.secondClassController,
     this.authEngine,
     this.enableAutoUpdateCheck = false,
-    this.enableSecondClassBroadcast = false,
   });
 
   final WeatherController weatherController;
@@ -64,14 +59,10 @@ class HomeTab extends StatefulWidget {
   final TimetableController timetableController;
   final BulletinController bulletinController;
   final bool useFloatingDock;
-  final SecondClassController? secondClassController;
   final AhpuAuthEngine? authEngine;
 
   /// 是否在冷启动后静默探测新发行版并弹出一次性更新提示窗（测试环境默认关闭）。
   final bool enableAutoUpdateCheck;
-
-  /// 是否在冷启动与切回前台时静默探测最新可报名二课活动并弹窗播报（测试环境默认关闭）。
-  final bool enableSecondClassBroadcast;
 
   @override
   State<HomeTab> createState() => _HomeTabState();
@@ -89,55 +80,29 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   ];
 
   Timer? _updateTimer;
-  Timer? _postBindBroadcastTimer;
   Timer? _minuteTimer;
   bool _updateChecked = false;
-  bool _popupFlowRunning = false;
   bool _finishedExpanded = false;
-  String? _lastBoundStudentId;
   DateTime _now = DateTime.now();
 
   WeatherController get weatherController => widget.weatherController;
   ElectricityController get electricityController => widget.electricityController;
   TimetableController get timetableController => widget.timetableController;
   BulletinController get bulletinController => widget.bulletinController;
-  SecondClassController get _effectiveSecondClass =>
-      widget.secondClassController ?? SecondClassController.instance;
   bool get useFloatingDock => widget.useFloatingDock;
   AhpuAuthEngine? get authEngine => widget.authEngine;
-  AhpuAuthEngine get _effectiveAuth =>
-      widget.authEngine ?? AhpuAuthEngine.instance;
 
   @override
   void initState() {
     super.initState();
     TimetableAddonsStore.instance.hydrateSync();
     WidgetsBinding.instance.addObserver(this);
-    _lastBoundStudentId = _effectiveAuth.credential.value?.studentId;
-    _effectiveAuth.credential.addListener(_onCredentialChanged);
     _startMinuteTimer();
-    if ((widget.enableAutoUpdateCheck || widget.enableSecondClassBroadcast) &&
-        !_updateChecked) {
+    if (widget.enableAutoUpdateCheck && !_updateChecked) {
       _updateChecked = true;
       _updateTimer = Timer(const Duration(milliseconds: 2600), () {
-        if (mounted) unawaited(_runStartupPopups());
+        if (mounted) unawaited(_checkStartupUpdate());
       });
-    }
-  }
-
-  void _onCredentialChanged() {
-    final String? sid = _effectiveAuth.credential.value?.studentId;
-    if (sid != null && sid != _lastBoundStudentId) {
-      _lastBoundStudentId = sid;
-      if (widget.enableSecondClassBroadcast) {
-        _postBindBroadcastTimer?.cancel();
-        _postBindBroadcastTimer = Timer(const Duration(milliseconds: 1400), () {
-          if (mounted) unawaited(_checkSecondClassBroadcast());
-        });
-      }
-    } else if (sid == null) {
-      _lastBoundStudentId = null;
-      _postBindBroadcastTimer?.cancel();
     }
   }
 
@@ -163,9 +128,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
         setState(() => _now = DateTime.now());
       }
       _startMinuteTimer();
-      if (widget.enableSecondClassBroadcast) {
-        unawaited(_checkSecondClassBroadcast());
-      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
@@ -177,25 +139,9 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _effectiveAuth.credential.removeListener(_onCredentialChanged);
     _stopMinuteTimer();
     _updateTimer?.cancel();
-    _postBindBroadcastTimer?.cancel();
     super.dispose();
-  }
-
-  Future<void> _runStartupPopups() async {
-    if (_popupFlowRunning || !mounted) return;
-    _popupFlowRunning = true;
-    try {
-      if (widget.enableAutoUpdateCheck) {
-        await _checkStartupUpdate();
-      }
-      if (!mounted || !widget.enableSecondClassBroadcast) return;
-      await _checkSecondClassBroadcastInternal();
-    } finally {
-      _popupFlowRunning = false;
-    }
   }
 
   Future<void> _checkStartupUpdate() async {
@@ -210,41 +156,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
       release: rel,
       currentVersion: res.currentVersion,
       isNewer: true,
-    );
-  }
-
-  Future<void> _checkSecondClassBroadcast() async {
-    if (_popupFlowRunning || !mounted || !widget.enableSecondClassBroadcast) {
-      return;
-    }
-    _popupFlowRunning = true;
-    try {
-      await _checkSecondClassBroadcastInternal();
-    } finally {
-      _popupFlowRunning = false;
-    }
-  }
-
-  Future<void> _checkSecondClassBroadcastInternal() async {
-    if (!mounted || _effectiveAuth.credential.value == null) return;
-    final ModalRoute<dynamic>? route = ModalRoute.of(context);
-    if (route != null && !route.isCurrent) return;
-    final List<SecondClassActivity> items = await _effectiveSecondClass
-        .checkNewEligibleActivitiesForBroadcast();
-    if (!mounted || items.isEmpty) return;
-    final ModalRoute<dynamic>? latestRoute = ModalRoute.of(context);
-    if (latestRoute != null && !latestRoute.isCurrent) return;
-    await showSecondClassBroadcastSheet(
-      context,
-      controller: _effectiveSecondClass,
-      activities: items,
-      onViewAllEligible: () {
-        if (mounted) {
-          unawaited(
-            context.push('/apps/second-class?tab=square&channel=eligible'),
-          );
-        }
-      },
     );
   }
 
@@ -2218,8 +2129,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
             : bulletinController.items)
         .take(2)
         .toList(growable: false);
-    final List<SecondClassActivity> broadcastActs =
-        _effectiveSecondClass.latestBroadcastActivities;
 
     showPrismSheet<void>(
       context: context,
@@ -2413,73 +2322,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                         Icons.chevron_right_rounded,
                         size: 18,
                         color: p.onDangerContainer,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              if (broadcastActs.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 10),
-                PrismBlock(
-                  color: p.accentContainer,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    unawaited(
-                      showSecondClassBroadcastSheet(
-                        context,
-                        controller: _effectiveSecondClass,
-                        activities: broadcastActs,
-                        markSeen: false,
-                        onViewAllEligible: () {
-                          if (mounted) {
-                            unawaited(
-                              context.push(
-                                '/apps/second-class?tab=square&channel=eligible',
-                              ),
-                            );
-                          }
-                        },
-                      ),
-                    );
-                  },
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        Icons.campaign_rounded,
-                        size: 18,
-                        color: p.onAccentContainer,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              '二课最新可报名活动（${broadcastActs.length} 项）',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: PrismTypography.subheadline.copyWith(
-                                color: p.onAccentContainer,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              broadcastActs.first.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: PrismTypography.caption2.copyWith(
-                                color: p.onAccentContainer.withValues(
-                                  alpha: 0.85,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: p.onAccentContainer,
                       ),
                     ],
                   ),

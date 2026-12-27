@@ -12,7 +12,6 @@ import '../../core/net/campus_net.dart';
 import '../../features/academic/academic_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
 import '../../features/second_class/second_class_controller.dart';
-import '../../features/second_class/second_class_models.dart';
 import '../../features/timetable/timetable_controller.dart';
 import '../../features/timetable/timetable_models.dart';
 import '../../features/weather/weather_controller.dart';
@@ -50,8 +49,6 @@ class ProfileTab extends StatelessWidget {
     final double topInset = MediaQuery.paddingOf(context).top;
     final TimetableController ttCtrl =
         timetableController ?? TimetableController.instance;
-    final SecondClassController scCtrl =
-        secondClassController ?? SecondClassController.instance;
 
     return Stack(
       children: <Widget>[
@@ -324,50 +321,6 @@ class ProfileTab extends StatelessWidget {
                                 minimalIcon: true,
                                 onTap: () =>
                                     context.push('/settings/live-updates'),
-                              ),
-                              ListenableBuilder(
-                                listenable: scCtrl,
-                                builder: (BuildContext context, _) {
-                                  final SecondClassBroadcastSettings bc =
-                                      scCtrl.broadcastSettings;
-                                  final bool mutedToday =
-                                      scCtrl.isBroadcastMutedToday;
-                                  final String subtitle = !bc.enabled
-                                      ? '已关闭，可在第二课堂页手动查看'
-                                      : (mutedToday
-                                            ? '今日已暂停弹窗 · 点击可立即恢复今日播报'
-                                            : '启动或切回前台发现新活动时弹窗提醒');
-                                  return PrismListTile(
-                                    title: '二课可报名活动主动播报',
-                                    subtitle: subtitle,
-                                    leadingIcon: Icons.campaign_outlined,
-                                    minimalIcon: true,
-                                    showChevron: false,
-                                    onTap: bc.enabled && mutedToday
-                                        ? () async {
-                                            await scCtrl.clearBroadcastMute();
-                                            if (!context.mounted) return;
-                                            ScaffoldMessenger.of(context)
-                                              ..hideCurrentSnackBar()
-                                              ..showSnackBar(
-                                                const SnackBar(
-                                                  content: Text(
-                                                    '已恢复今日二课活动主动播报',
-                                                  ),
-                                                ),
-                                              );
-                                          }
-                                        : null,
-                                    trailing: Switch.adaptive(
-                                      value: bc.enabled,
-                                      onChanged: (bool v) => unawaited(
-                                        scCtrl.updateBroadcastSettings(
-                                          bc.copyWith(enabled: v),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
                               ),
                               PrismListTile(
                                 title: '本学期学业与生活报告',

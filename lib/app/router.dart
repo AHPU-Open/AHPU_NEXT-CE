@@ -18,7 +18,6 @@ import '../features/library/library_controller.dart';
 import '../features/library/library_page.dart';
 import '../features/pe_test/pe_test_page.dart';
 import '../features/second_class/second_class_controller.dart';
-import '../features/second_class/second_class_models.dart';
 import '../features/second_class/second_class_page.dart';
 import '../features/services/campus_webview_page.dart';
 import '../features/timetable/timetable_controller.dart';
@@ -87,11 +86,9 @@ GoRouter buildAppRouter({
                     electricityController: electricityController,
                     timetableController: timetableController,
                     bulletinController: bulletinController,
-                    secondClassController: secondClassController,
                     authEngine: authEngine,
                     useFloatingDock: dock,
                     enableAutoUpdateCheck: enableAutoUpdateCheck,
-                    enableSecondClassBroadcast: enableAutoUpdateCheck,
                   ),
                   StudyTab(
                     academicController: academicController,
@@ -105,7 +102,6 @@ GoRouter buildAppRouter({
                     netDetector: netDetector,
                     weatherController: weatherController,
                     timetableController: timetableController,
-                    secondClassController: secondClassController,
                   ),
                 ],
               );
@@ -197,28 +193,7 @@ GoRouter buildAppRouter({
       // Phase 5 完整原生页面
       GoRoute(
         path: '/apps/second-class',
-        builder: (BuildContext context, GoRouterState state) {
-          final String? tabParam = state.uri.queryParameters['tab'];
-          final int initialTab = switch (tabParam) {
-            'square' || '1' => 1,
-            'mine' || '2' => 2,
-            _ => 0,
-          };
-          final String? channelParam = state.uri.queryParameters['channel'];
-          final SecondClassChannel? initialChannel = switch (channelParam) {
-            'eligible' => SecondClassChannel.eligible,
-            'enrolling' => SecondClassChannel.enrolling,
-            'hottest' => SecondClassChannel.hottest,
-            'followed' => SecondClassChannel.followed,
-            'latest' => SecondClassChannel.latest,
-            _ => null,
-          };
-          return SecondClassPage(
-            controller: secondClassController,
-            initialTab: initialTab,
-            initialChannel: initialChannel,
-          );
-        },
+        builder: (_, _) => SecondClassPage(controller: secondClassController),
       ),
       GoRoute(
         path: '/apps/calendar',
