@@ -100,7 +100,7 @@ class _SecondClassBroadcastSheetBodyState
     if (act.id.isEmpty || act.isEnrolled || _enrollingIds.contains(act.id)) {
       return;
     }
-    if (act.requiresMaterial) {
+    if (act.requiresMaterial || act.isEnrolUpcomingAt()) {
       await _openDetail(index);
       return;
     }
@@ -278,11 +278,17 @@ class _BroadcastActivityTile extends StatelessWidget {
         ? '+$creditBadge'
         : creditBadge;
 
+    final bool enrolUpcoming = activity.isEnrolUpcomingAt();
+    final String enrolStartText = formatCompactSecondClassTime(
+      activity.enrolStart,
+    );
     final String enrolEndText = formatCompactSecondClassTime(activity.enrolEnd);
     final String startText = formatCompactSecondClassTime(activity.startTime);
-    final String timeLine = enrolEndText.isNotEmpty
-        ? '报名截止 $enrolEndText'
-        : (startText.isNotEmpty ? '活动时间 $startText' : '');
+    final String timeLine = enrolUpcoming && enrolStartText.isNotEmpty
+        ? '开放报名 $enrolStartText'
+        : (enrolEndText.isNotEmpty
+              ? '报名截止 $enrolEndText'
+              : (startText.isNotEmpty ? '活动时间 $startText' : ''));
 
     final String quotaText = activity.capacity > 0
         ? '${activity.enrolledCount}/${activity.capacity}人'
@@ -321,6 +327,12 @@ class _BroadcastActivityTile extends StatelessWidget {
                   label: '需提交材料',
                   backgroundColor: p.warningContainer,
                   foregroundColor: p.onWarningContainer,
+                ),
+              if (enrolUpcoming)
+                PrismStatusChip(
+                  label: '即将开放',
+                  backgroundColor: p.surfaceCard,
+                  foregroundColor: p.accent,
                 ),
             ],
           ),
@@ -424,6 +436,19 @@ class _BroadcastActivityTile extends StatelessWidget {
                     minimumSize: const Size(0, 32),
                   ),
                   child: const Text('去提交材料'),
+                )
+              else if (enrolUpcoming)
+                FilledButton.tonal(
+                  onPressed: onTapAction,
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(0, 32),
+                  ),
+                  child: const Text('查看详情'),
                 )
               else
                 FilledButton.tonal(

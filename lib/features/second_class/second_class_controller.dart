@@ -10,6 +10,7 @@ import '../../core/auth/auth_exceptions.dart';
 import '../../core/auth/campus_services.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/native/native_bridge.dart';
 import '../../core/storage/hot_cache.dart';
 import 'second_class_models.dart';
 
@@ -25,6 +26,7 @@ class SecondClassController extends ChangeNotifier {
     AhpuAuthEngine? auth,
     HotCache? cache,
     @visibleForTesting this.broadcastFetcher,
+    @visibleForTesting this.broadcastNotifier,
   }) : _auth = auth ?? AhpuAuthEngine.instance,
        _cache = cache ?? HotCache.instance;
 
@@ -38,6 +40,14 @@ class SecondClassController extends ChangeNotifier {
   final HotCache _cache;
   @visibleForTesting
   final Future<List<SecondClassActivity>> Function()? broadcastFetcher;
+  @visibleForTesting
+  final Future<bool> Function({
+    required String title,
+    required String body,
+    List<String> lines,
+    String summary,
+  })?
+  broadcastNotifier;
 
   SecondClassOverview? _overview;
   List<SecondClassActivity> _squareActivities = <SecondClassActivity>[];
@@ -51,6 +61,8 @@ class SecondClassController extends ChangeNotifier {
   SecondClassBroadcastState _broadcastState = const SecondClassBroadcastState();
   List<SecondClassActivity> _latestBroadcastActivities =
       <SecondClassActivity>[];
+  List<SecondClassActivity> _pendingFallbackBroadcast =
+      const <SecondClassActivity>[];
   bool _checkingBroadcast = false;
   bool _syncToTimetable = false;
   bool _loadingOverview = false;
@@ -92,6 +104,8 @@ class SecondClassController extends ChangeNotifier {
   bool get isBroadcastMutedToday => _broadcastState.isMutedAt();
   List<SecondClassActivity> get latestBroadcastActivities =>
       List<SecondClassActivity>.unmodifiable(_latestBroadcastActivities);
+  List<SecondClassActivity> get pendingFallbackBroadcast =>
+      List<SecondClassActivity>.unmodifiable(_pendingFallbackBroadcast);
   bool get checkingBroadcast => _checkingBroadcast;
   bool get syncToTimetable => _syncToTimetable;
   bool get loadingOverview => _loadingOverview;
@@ -260,7 +274,23 @@ class SecondClassController extends ChangeNotifier {
     );
   }
 
-  /// 纯函数筛选待播报的最新即时可报名活动（去重、按开始/报名时间倒序并截断）。
+  /// 系统通知无法送达（如权限被拒或非 Android 端）时，暂存待应用内兜底弹窗展示的活动。
+  void setPendingFallbackBroadcast(List<SecondClassActivity> items) {
+    _pendingFallbackBroadcast = List<SecondClassActivity>.unmodifiable(items);
+    notifyListeners();
+  }
+
+  /// 消费应用内兜底播报队列（消费后立即清空避免重复弹窗）。
+  List<SecondClassActivity> consumePendingFallbackBroadcast() {
+    if (_pendingFallbackBroadcast.isEmpty) {
+      return const <SecondClassActivity>[];
+    }
+    final List<SecondClassActivity> out = _pendingFallbackBroadcast;
+    _pendingFallbackBroadcast = const <SecondClassActivity>[];
+    return out;
+  }
+
+  /// 纯函数筛选待播报的最新可报名活动（对齐广场「可报名」口径：即时可报名优先，其次即将开放报名，按最新时间倒序）。
   @visibleForTesting
   static List<SecondClassActivity> selectBroadcastActivities(
     List<SecondClassActivity> raw, {
@@ -274,16 +304,141 @@ class SecondClassController extends ChangeNotifier {
         <String, SecondClassActivity>{};
     for (final SecondClassActivity act in raw) {
       if (act.id.isEmpty) continue;
-      if (!act.isEnrollableNowAt(clock)) continue;
+      if (!act.isEligibleAt(clock)) continue;
       if (!includeSeen && seenIds.contains(act.id)) continue;
       final SecondClassActivity? prev = byId[act.id];
       byId[act.id] = prev == null ? act : _mergeActivity(prev, act);
     }
-    final List<SecondClassActivity> sorted = sortActivitiesByNewest(
-      byId.values.toList(growable: false),
-    );
+    final List<SecondClassActivity> openNow = <SecondClassActivity>[];
+    final List<SecondClassActivity> upcomingEnrol = <SecondClassActivity>[];
+    for (final SecondClassActivity act in byId.values) {
+      if (act.isEnrollableNowAt(clock)) {
+        openNow.add(act);
+      } else {
+        upcomingEnrol.add(act);
+      }
+    }
+    final List<SecondClassActivity> sorted = <SecondClassActivity>[
+      ...sortActivitiesByNewest(openNow),
+      ...sortActivitiesByNewest(upcomingEnrol),
+    ];
     if (maxItems <= 0 || sorted.length <= maxItems) return sorted;
     return sorted.sublist(0, maxItems);
+  }
+
+  /// 将可报名活动列表格式化为 Android 系统高优先级通知标题、正文与展开行。
+  @visibleForTesting
+  static ({String title, String body, List<String> lines, String summary})
+  buildBroadcastNotificationPayload(
+    List<SecondClassActivity> activities, {
+    DateTime? now,
+  }) {
+    if (activities.isEmpty) {
+      return (title: '', body: '', lines: const <String>[], summary: '');
+    }
+    final DateTime clock = now ?? DateTime.now();
+    String compactMeta(SecondClassActivity a) {
+      final List<String> parts = <String>[
+        if (a.category != null) a.category!.label,
+        if (a.creditSummaryBadge.isNotEmpty) a.creditSummaryBadge,
+        if (a.isEnrolUpcomingAt(clock)) '即将开放报名',
+        if (a.capacity > 0) '${a.enrolledCount}/${a.capacity}人',
+      ];
+      return parts.join(' · ');
+    }
+
+    if (activities.length == 1) {
+      final SecondClassActivity first = activities.first;
+      final String meta = compactMeta(first);
+      final String body = meta.isNotEmpty ? '${first.title}（$meta）' : first.title;
+      return (
+        title: first.isEnrolUpcomingAt(clock) ? '二课新活动即将开放报名' : '二课新活动可报名',
+        body: body,
+        lines: <String>[body],
+        summary: '点击进入第二课堂查看详情与报名',
+      );
+    }
+
+    final List<String> lines = activities
+        .take(5)
+        .map((SecondClassActivity a) {
+          final String prefix = <String>[
+            if (a.category != null) a.category!.shortLabel,
+            if (a.hoursText.isNotEmpty) '+${a.hoursText}学时',
+          ].join('/');
+          return prefix.isNotEmpty ? '· [$prefix] ${a.title}' : '· ${a.title}';
+        })
+        .toList(growable: false);
+    final int count = activities.length;
+    return (
+      title: '发现 $count 项二课可报名新活动',
+      body: '${activities.first.title} 等 $count 项活动可报名，点击查看',
+      lines: lines,
+      summary: '点击直达第二课堂「可报名」频道',
+    );
+  }
+
+  /// 将检测到的可报名活动通过 Android 原生高优先级系统通知弹出提醒。
+  Future<bool> notifyBroadcastActivities(
+    List<SecondClassActivity> activities, {
+    bool requestPermission = false,
+    DateTime? now,
+  }) async {
+    if (activities.isEmpty) return false;
+    final ({String title, String body, List<String> lines, String summary})
+    payload = buildBroadcastNotificationPayload(activities, now: now);
+    final Future<bool> Function({
+      required String title,
+      required String body,
+      List<String> lines,
+      String summary,
+    })?
+    customNotifier = broadcastNotifier;
+    if (customNotifier != null) {
+      return customNotifier(
+        title: payload.title,
+        body: payload.body,
+        lines: payload.lines,
+        summary: payload.summary,
+      );
+    }
+    if (requestPermission) {
+      await NativeBridge.instance.requestNotificationPermission();
+    }
+    return NativeBridge.instance.showSecondClassNotification(
+      title: payload.title,
+      body: payload.body,
+      lines: payload.lines,
+      summary: payload.summary,
+    );
+  }
+
+  /// 探测最新可报名活动并直接推送系统通知提醒；通知成功后再记为已读避免未提醒即吞掉。
+  Future<({List<SecondClassActivity> activities, bool notified})>
+  checkAndNotifyBroadcastActivities({
+    bool force = false,
+    bool requestPermission = false,
+    DateTime? now,
+    int maxItems = 8,
+  }) async {
+    final List<SecondClassActivity> items =
+        await checkNewEligibleActivitiesForBroadcast(
+          force: force,
+          now: now,
+          maxItems: maxItems,
+        );
+    if (items.isEmpty) {
+      return (activities: const <SecondClassActivity>[], notified: false);
+    }
+    final bool notified = await notifyBroadcastActivities(
+      items,
+      requestPermission: requestPermission,
+      now: now,
+    );
+    if (notified) {
+      await markBroadcastSeen(items.map((SecondClassActivity a) => a.id));
+    }
+    return (activities: items, notified: notified);
   }
 
   /// 静默检测最新可报名二课活动供应用内主动弹窗播报。

@@ -89,12 +89,10 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   ];
 
   Timer? _updateTimer;
-  Timer? _postBindBroadcastTimer;
   Timer? _minuteTimer;
   bool _updateChecked = false;
-  bool _popupFlowRunning = false;
+  bool _fallbackSheetOpen = false;
   bool _finishedExpanded = false;
-  String? _lastBoundStudentId;
   DateTime _now = DateTime.now();
 
   WeatherController get weatherController => widget.weatherController;
@@ -105,39 +103,57 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
       widget.secondClassController ?? SecondClassController.instance;
   bool get useFloatingDock => widget.useFloatingDock;
   AhpuAuthEngine? get authEngine => widget.authEngine;
-  AhpuAuthEngine get _effectiveAuth =>
-      widget.authEngine ?? AhpuAuthEngine.instance;
 
   @override
   void initState() {
     super.initState();
     TimetableAddonsStore.instance.hydrateSync();
     WidgetsBinding.instance.addObserver(this);
-    _lastBoundStudentId = _effectiveAuth.credential.value?.studentId;
-    _effectiveAuth.credential.addListener(_onCredentialChanged);
+    _effectiveSecondClass.addListener(_onSecondClassFallbackChanged);
     _startMinuteTimer();
-    if ((widget.enableAutoUpdateCheck || widget.enableSecondClassBroadcast) &&
-        !_updateChecked) {
+    if (widget.enableAutoUpdateCheck && !_updateChecked) {
       _updateChecked = true;
       _updateTimer = Timer(const Duration(milliseconds: 2600), () {
-        if (mounted) unawaited(_runStartupPopups());
+        if (mounted) unawaited(_checkStartupUpdate());
       });
     }
   }
 
-  void _onCredentialChanged() {
-    final String? sid = _effectiveAuth.credential.value?.studentId;
-    if (sid != null && sid != _lastBoundStudentId) {
-      _lastBoundStudentId = sid;
-      if (widget.enableSecondClassBroadcast) {
-        _postBindBroadcastTimer?.cancel();
-        _postBindBroadcastTimer = Timer(const Duration(milliseconds: 1400), () {
-          if (mounted) unawaited(_checkSecondClassBroadcast());
-        });
-      }
-    } else if (sid == null) {
-      _lastBoundStudentId = null;
-      _postBindBroadcastTimer?.cancel();
+  void _onSecondClassFallbackChanged() {
+    if (!mounted ||
+        !widget.enableSecondClassBroadcast ||
+        _fallbackSheetOpen ||
+        _effectiveSecondClass.pendingFallbackBroadcast.isEmpty) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_maybeShowFallbackBroadcastSheet());
+    });
+  }
+
+  Future<void> _maybeShowFallbackBroadcastSheet() async {
+    if (!mounted || _fallbackSheetOpen) return;
+    final ModalRoute<dynamic>? route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    final List<SecondClassActivity> items = _effectiveSecondClass
+        .consumePendingFallbackBroadcast();
+    if (items.isEmpty) return;
+    _fallbackSheetOpen = true;
+    try {
+      await showSecondClassBroadcastSheet(
+        context,
+        controller: _effectiveSecondClass,
+        activities: items,
+        onViewAllEligible: () {
+          if (mounted) {
+            unawaited(
+              context.push('/apps/second-class?tab=square&channel=eligible'),
+            );
+          }
+        },
+      );
+    } finally {
+      _fallbackSheetOpen = false;
     }
   }
 
@@ -163,9 +179,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
         setState(() => _now = DateTime.now());
       }
       _startMinuteTimer();
-      if (widget.enableSecondClassBroadcast) {
-        unawaited(_checkSecondClassBroadcast());
-      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
@@ -177,25 +190,10 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _effectiveAuth.credential.removeListener(_onCredentialChanged);
+    _effectiveSecondClass.removeListener(_onSecondClassFallbackChanged);
     _stopMinuteTimer();
     _updateTimer?.cancel();
-    _postBindBroadcastTimer?.cancel();
     super.dispose();
-  }
-
-  Future<void> _runStartupPopups() async {
-    if (_popupFlowRunning || !mounted) return;
-    _popupFlowRunning = true;
-    try {
-      if (widget.enableAutoUpdateCheck) {
-        await _checkStartupUpdate();
-      }
-      if (!mounted || !widget.enableSecondClassBroadcast) return;
-      await _checkSecondClassBroadcastInternal();
-    } finally {
-      _popupFlowRunning = false;
-    }
   }
 
   Future<void> _checkStartupUpdate() async {
@@ -210,41 +208,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
       release: rel,
       currentVersion: res.currentVersion,
       isNewer: true,
-    );
-  }
-
-  Future<void> _checkSecondClassBroadcast() async {
-    if (_popupFlowRunning || !mounted || !widget.enableSecondClassBroadcast) {
-      return;
-    }
-    _popupFlowRunning = true;
-    try {
-      await _checkSecondClassBroadcastInternal();
-    } finally {
-      _popupFlowRunning = false;
-    }
-  }
-
-  Future<void> _checkSecondClassBroadcastInternal() async {
-    if (!mounted || _effectiveAuth.credential.value == null) return;
-    final ModalRoute<dynamic>? route = ModalRoute.of(context);
-    if (route != null && !route.isCurrent) return;
-    final List<SecondClassActivity> items = await _effectiveSecondClass
-        .checkNewEligibleActivitiesForBroadcast();
-    if (!mounted || items.isEmpty) return;
-    final ModalRoute<dynamic>? latestRoute = ModalRoute.of(context);
-    if (latestRoute != null && !latestRoute.isCurrent) return;
-    await showSecondClassBroadcastSheet(
-      context,
-      controller: _effectiveSecondClass,
-      activities: items,
-      onViewAllEligible: () {
-        if (mounted) {
-          unawaited(
-            context.push('/apps/second-class?tab=square&channel=eligible'),
-          );
-        }
-      },
     );
   }
 
