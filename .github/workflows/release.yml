@@ -11,6 +11,15 @@ permissions:
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    environment: release
+    env:
+      APP_EDITION: ${{ vars.APP_EDITION || 'official' }}
+      APP_NAME: ${{ vars.APP_NAME || 'AHPU Next' }}
+      APP_LABEL: ${{ vars.APP_LABEL || 'AHPU Next' }}
+      APP_AUTHOR: ${{ vars.APP_AUTHOR || 'GoesBlank' }}
+      APP_ID_SUFFIX: ${{ vars.APP_ID_SUFFIX || '' }}
+      APP_REPO_OWNER: ${{ github.repository_owner }}
+      APP_REPO_NAME: ${{ github.event.repository.name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -66,13 +75,17 @@ jobs:
 
       - name: Build arm64 Release APK
         env:
-          APP_ID_SUFFIX: ''
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           flutter build apk --release --target-platform android-arm64 \
-            --dart-define=APP_CHANNEL=release
+            --dart-define=APP_CHANNEL=release \
+            --dart-define="APP_EDITION=${APP_EDITION}" \
+            --dart-define="APP_NAME=${APP_NAME}" \
+            --dart-define="APP_AUTHOR=${APP_AUTHOR}" \
+            --dart-define="APP_REPO_OWNER=${APP_REPO_OWNER}" \
+            --dart-define="APP_REPO_NAME=${APP_REPO_NAME}"
 
       - name: Verify Release APK DEX & Manifest (R8 smoke check)
         run: |
@@ -155,6 +168,15 @@ jobs:
 
   build-ios:
     runs-on: macos-15
+    env:
+      APP_EDITION: ${{ vars.APP_EDITION || 'official' }}
+      APP_NAME: ${{ vars.APP_NAME || 'AHPU Next' }}
+      APP_AUTHOR: ${{ vars.APP_AUTHOR || 'GoesBlank' }}
+      APP_REPO_OWNER: ${{ github.repository_owner }}
+      APP_REPO_NAME: ${{ github.event.repository.name }}
+      IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.goesblank.ahpu-next' }}
+      IOS_APP_GROUP: ${{ vars.IOS_APP_GROUP || 'group.com.goesblank.ahpu-next' }}
+      IOS_DISPLAY_NAME: ${{ vars.APP_LABEL || 'AHPU Next' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -202,7 +224,13 @@ jobs:
       - name: Build unsigned arm64 Release iOS app
         run: |
           set -euo pipefail
-          flutter build ios --release --no-codesign --dart-define=APP_CHANNEL=release
+          flutter build ios --release --no-codesign \
+            --dart-define=APP_CHANNEL=release \
+            --dart-define="APP_EDITION=${APP_EDITION}" \
+            --dart-define="APP_NAME=${APP_NAME}" \
+            --dart-define="APP_AUTHOR=${APP_AUTHOR}" \
+            --dart-define="APP_REPO_OWNER=${APP_REPO_OWNER}" \
+            --dart-define="APP_REPO_NAME=${APP_REPO_NAME}"
 
       - name: Package & verify unsigned Release IPA (Full + Lite)
         run: |
@@ -256,6 +284,8 @@ jobs:
         env:
           TAG_NAME: ${{ github.ref_name }}
           REPO_SLUG: ${{ github.repository }}
+          APP_NAME: ${{ vars.APP_NAME || 'AHPU Next' }}
+          APP_AUTHOR: ${{ vars.APP_AUTHOR || 'GoesBlank' }}
         run: |
           set -euo pipefail
           APK_PATH="release-artifacts/release-android-apk/app-release.apk"
@@ -310,18 +340,21 @@ jobs:
           python3 tools/generate_altstore_source.py \
             --tag "$TAG_NAME" \
             --repo "$REPO_SLUG" \
+            --app-name "$APP_NAME" \
+            --developer "$APP_AUTHOR" \
             --ipa "$IPA_PATH" \
             --notes-file release_notes_raw.md \
             --published-at "$PUBLISHED_AT" \
             --out-direct altstore-source.json \
             --out-cn altstore-source-cn.json
 
-          export APK_SHA256 APK_SIZE IPA_SHA256 IPA_SIZE PUBLISHED_AT NOTES
+          export APK_SHA256 APK_SIZE IPA_SHA256 IPA_SIZE PUBLISHED_AT NOTES APP_NAME
           python3 - <<'PY'
           import json, os
 
           tag = os.environ["TAG_NAME"].strip()
           repo = os.environ["REPO_SLUG"].strip()
+          app_name = os.environ.get("APP_NAME", "AHPU Next").strip() or "AHPU Next"
           apk_sha = os.environ["APK_SHA256"].strip().lower()
           apk_size = int(os.environ["APK_SIZE"])
           ipa_sha = os.environ["IPA_SHA256"].strip().lower()
@@ -333,7 +366,7 @@ jobs:
           manifest = {
               "tag": tag,
               "version": tag.lstrip("vV"),
-              "name": f"AHPU Next {tag}",
+              "name": f"{app_name} {tag}",
               "body": body,
               "publishedAt": pub,
               "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/app-release.apk",
@@ -360,7 +393,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: AHPU Next ${{ github.ref_name }}
+          name: ${{ vars.APP_NAME || 'AHPU Next' }} ${{ github.ref_name }}
           body_path: release_body.md
           generate_release_notes: false
           files: |

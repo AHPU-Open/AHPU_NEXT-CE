@@ -31,10 +31,55 @@ PROJ_PATH = IOS_DIR.join('Runner.xcodeproj')
 RUNNER_DIR = IOS_DIR.join('Runner')
 SHARED_DIR = IOS_DIR.join('Shared')
 WIDGET_DIR = IOS_DIR.join('AhpuWidgetExtension')
-BUNDLE_ID = 'com.goesblank.ahpu-next'
+BUNDLE_ID = (ENV['IOS_BUNDLE_ID'] && !ENV['IOS_BUNDLE_ID'].strip.empty?) ? ENV['IOS_BUNDLE_ID'].strip : 'com.goesblank.ahpu-next'
+APP_GROUP_ID = (ENV['IOS_APP_GROUP'] && !ENV['IOS_APP_GROUP'].strip.empty?) ? ENV['IOS_APP_GROUP'].strip : 'group.com.goesblank.ahpu-next'
+DISPLAY_NAME = (ENV['IOS_DISPLAY_NAME'] && !ENV['IOS_DISPLAY_NAME'].strip.empty?) ? ENV['IOS_DISPLAY_NAME'].strip : 'AHPU Next'
 WIDGET_TARGET_NAME = 'AhpuWidgetExtension'
 WIDGET_BUNDLE_ID = "#{BUNDLE_ID}.#{WIDGET_TARGET_NAME}"
 MIN_IOS = '15.0'
+
+# 若通过环境变量指定了非默认风味（如社区版 CE），同步覆写 Info.plist / entitlements 以支持与本体同机共存
+def sync_ios_edition_files(errors, changes)
+  default_group = 'group.com.goesblank.ahpu-next'
+  default_name = 'AHPU Next'
+
+  if APP_GROUP_ID != default_group
+    [
+      RUNNER_DIR.join('Runner.entitlements'),
+      RUNNER_DIR.join('Info.plist'),
+      WIDGET_DIR.join('AhpuWidgetExtension.entitlements'),
+      WIDGET_DIR.join('Info.plist'),
+    ].each do |path|
+      next unless path.file?
+
+      content = path.read
+      next unless content.include?(default_group)
+
+      if VERIFY_ONLY
+        errors << "#{path.basename} still references #{default_group} instead of #{APP_GROUP_ID}"
+      else
+        path.write(content.gsub(default_group, APP_GROUP_ID))
+        changes << "Updated App Group to #{APP_GROUP_ID} in #{path.relative_path_from(ROOT)}"
+      end
+    end
+  end
+
+  if DISPLAY_NAME != default_name
+    runner_plist = RUNNER_DIR.join('Info.plist')
+    if runner_plist.file?
+      content = runner_plist.read
+      target_block = "<key>CFBundleDisplayName</key>\n\t<string>#{default_name}</string>"
+      if content.include?(target_block)
+        if VERIFY_ONLY
+          errors << "Runner/Info.plist CFBundleDisplayName is still #{default_name} instead of #{DISPLAY_NAME}"
+        else
+          runner_plist.write(content.sub(target_block, "<key>CFBundleDisplayName</key>\n\t<string>#{DISPLAY_NAME}</string>"))
+          changes << "Updated CFBundleDisplayName to #{DISPLAY_NAME} in ios/Runner/Info.plist"
+        end
+      end
+    end
+  end
+end
 
 unless PROJ_PATH.directory?
   warn "ERROR: Xcode project not found: #{PROJ_PATH}"
@@ -56,6 +101,7 @@ end
 
 errors = []
 changes = []
+sync_ios_edition_files(errors, changes)
 
 def ensure_group(parent, name, path)
   existing = parent.children.find { |g| g.isa == 'PBXGroup' && g.display_name == name }

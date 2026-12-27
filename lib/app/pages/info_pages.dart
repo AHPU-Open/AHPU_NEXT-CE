@@ -467,6 +467,12 @@ class _AboutPageState extends State<AboutPage> {
                   runSpacing: 6,
                   alignment: WrapAlignment.center,
                   children: <Widget>[
+                    if (kIsCommunityEdition)
+                      PrismStatusChip(
+                        label: '社区维护版 CE',
+                        backgroundColor: p.accentContainer,
+                        foregroundColor: p.onAccentContainer,
+                      ),
                     PrismStatusChip(
                       label: '$kAppLicenseName 开源',
                       backgroundColor: p.accentContainer,
@@ -497,7 +503,7 @@ class _AboutPageState extends State<AboutPage> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: <Widget>[
                           Text(
-                            '核心开发者',
+                            kIsCommunityEdition ? '维护团队' : '核心开发者',
                             style: PrismTypography.footnote.copyWith(
                               color: p.textSecondary,
                             ),
@@ -697,12 +703,23 @@ class _AboutPageState extends State<AboutPage> {
                         onTap: () => unawaited(showQqGroupSheet(context)),
                       ),
                       PrismListTile(
-                        title: 'GitHub 开源仓库与反馈',
+                        title: kIsCommunityEdition
+                            ? '社区版开源仓库与反馈'
+                            : 'GitHub 开源仓库与反馈',
                         subtitle: '$kRepoOwner/$kRepoName · 源码、发行版与 Discussions',
                         leadingIcon: Icons.code_rounded,
                         minimalIcon: true,
                         onTap: () => _openUrl(kRepoUrl),
                       ),
+                      if (kIsCommunityEdition)
+                        PrismListTile(
+                          title: '上游本体仓库（AHPU Next）',
+                          subtitle:
+                              '$kUpstreamRepoOwner/$kUpstreamRepoName · 致谢项目发起人',
+                          leadingIcon: Icons.account_tree_outlined,
+                          minimalIcon: true,
+                          onTap: () => _openUrl(kUpstreamRepoUrl),
+                        ),
                     ],
                   );
                 },

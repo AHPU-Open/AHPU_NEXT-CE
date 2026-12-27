@@ -21,6 +21,7 @@ android {
     val signingKeyPassword = System.getenv("KEY_PASSWORD")
     val debugApplicationIdSuffix = System.getenv("APP_ID_SUFFIX") ?: ".debug"
     val releaseApplicationIdSuffix = System.getenv("APP_ID_SUFFIX")?.takeIf { it.isNotBlank() }
+    val resolvedAppLabel = System.getenv("APP_LABEL")?.takeIf { it.isNotBlank() } ?: "AHPU Next"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -33,6 +34,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = resolvedAppLabel
 
         ndk {
             abiFilters.clear()

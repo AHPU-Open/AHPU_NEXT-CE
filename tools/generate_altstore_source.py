@@ -65,6 +65,8 @@ def build_source_payload(
     published_at: str,
     release_notes: str,
     cn_mirror_prefix: str | None = None,
+    app_name: str = "AHPU Next",
+    developer_name: str = "GoesBlank",
 ) -> dict[str, Any]:
     is_cn = bool(cn_mirror_prefix)
     direct_url = f"https://github.com/{repo}/releases/download/{tag}/{ipa_filename}"
@@ -76,25 +78,25 @@ def build_source_payload(
 
     icon_host = "fastly.jsdelivr.net" if is_cn else "cdn.jsdelivr.net"
     icon_url = f"https://{icon_host}/gh/{repo}@main/assets/icons/app_icon.png"
-    notes_clean = release_notes.strip() or f"AHPU Next {tag} iOS 未签名侧载版"
+    notes_clean = release_notes.strip() or f"{app_name} {tag} iOS 未签名侧载版"
 
     return {
-        "name": "AHPU Next（国内加速源）" if is_cn else "AHPU Next",
+        "name": f"{app_name}（国内加速源）" if is_cn else app_name,
         "identifier": f"{bundle_id}.source.cn" if is_cn else f"{bundle_id}.source",
         "subtitle": "安徽工程大学第三方开源原生校园客户端",
         "description": (
-            "AHPU Next 官方 SideStore / AltStore 国内加速订阅源（适配 WireGuard Loopback 下免代理直拉）。"
+            f"{app_name} SideStore / AltStore 国内加速订阅源（适配 WireGuard Loopback 下免代理直拉）。"
             if is_cn
-            else "AHPU Next 官方 SideStore / AltStore 订阅源（GitHub Releases 直连）。"
+            else f"{app_name} SideStore / AltStore 订阅源（GitHub Releases 直连）。"
         ),
         "iconURL": icon_url,
         "website": f"https://github.com/{repo}",
         "tintColor": "#0082EF",
         "apps": [
             {
-                "name": "AHPU Next",
+                "name": app_name,
                 "bundleIdentifier": bundle_id,
-                "developerName": "GoesBlank",
+                "developerName": developer_name,
                 "subtitle": "课表 · 成绩 · 二课 · 电费 · 全站皮肤",
                 "localizedDescription": (
                     "安徽工程大学第三方开源校园客户端（GNU GPL v3.0），零中转服务器、凭据仅存本机 iOS 钥匙串，"
@@ -255,6 +257,8 @@ def main() -> int:
     parser.add_argument("--repo", default="goesblank/AHPU_NEXT", help="GitHub repo slug")
     parser.add_argument("--ipa", type=pathlib.Path, help="Path to built unsigned .ipa")
     parser.add_argument("--ipa-filename", default="ahpu-next-ios-unsigned.ipa")
+    parser.add_argument("--app-name", default="AHPU Next", help="App display name for AltStore source")
+    parser.add_argument("--developer", default="GoesBlank", help="Developer/team name for AltStore source")
     parser.add_argument("--notes-file", type=pathlib.Path, help="Optional release notes markdown file")
     parser.add_argument("--published-at", help="ISO-8601 UTC timestamp")
     parser.add_argument("--out-direct", type=pathlib.Path, default=pathlib.Path("altstore-source.json"))
@@ -307,6 +311,8 @@ def main() -> int:
         published_at=published_at,
         release_notes=notes,
         cn_mirror_prefix=None,
+        app_name=args.app_name,
+        developer_name=args.developer,
     )
     cn_doc = build_source_payload(
         repo=args.repo,
@@ -321,6 +327,8 @@ def main() -> int:
         published_at=published_at,
         release_notes=notes,
         cn_mirror_prefix=args.cn_mirror,
+        app_name=args.app_name,
+        developer_name=args.developer,
     )
 
     args.out_direct.write_text(json.dumps(direct_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

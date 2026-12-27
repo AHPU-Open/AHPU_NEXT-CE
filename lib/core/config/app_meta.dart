@@ -1,14 +1,32 @@
 /// 应用基础元信息与构建渠道定义。
 library;
 
-/// 应用显示名称。
-const String kAppName = 'AHPU Next';
+/// 应用版本风味：`official`（本体）或 `ce`（社区版）。
+///
+/// 通过 `--dart-define=APP_EDITION=ce` 等编译期参数切换，确保本体与社区版共享同一套
+/// 业务源码而零合并冲突，并拥有完全独立的更新源与包名共存能力。
+const String kAppEdition = String.fromEnvironment(
+  'APP_EDITION',
+  defaultValue: 'official',
+);
+
+/// 当前构建是否为社区维护版（CE）。
+const bool kIsCommunityEdition = kAppEdition == 'ce';
+
+/// 应用显示名称（本体：`AHPU Next`；社区版：`AHPU Next CE`）。
+const String kAppName = String.fromEnvironment(
+  'APP_NAME',
+  defaultValue: 'AHPU Next',
+);
 
 /// 应用内置版本号（与 pubspec.yaml 保持同步，作为离线/测试兜底版本）。
-const String kAppVersion = '0.2.1';
+const String kAppVersion = '0.3.0';
 
-/// 应用开发者署名。
-const String kAppAuthor = 'GoesBlank';
+/// 应用开发者 / 维护团队署名。
+const String kAppAuthor = String.fromEnvironment(
+  'APP_AUTHOR',
+  defaultValue: 'GoesBlank',
+);
 
 /// 应用开源协议名称。
 const String kAppLicenseName = 'GNU GPL v3.0';
@@ -20,9 +38,25 @@ const String kAppDisclaimer = '非安徽工程大学官方出品 · 第三方本
 const String kAppAssetLicenseNotice =
     '原创源代码依据 GNU GPL v3.0 协议开放；校徽变体、吉祥物及双校区手绘地图等非原创视觉素材版权归原权利人所有，不包含在 GPL 再授权范围内。';
 
-/// 应用仓库主页地址（用于更新检查与开源声明）。
-const String kRepoOwner = 'goesblank';
-const String kRepoName = 'AHPU_NEXT';
+/// 上游本体仓库坐标（社区版用于致谢与溯源）。
+const String kUpstreamRepoOwner = 'goesblank';
+const String kUpstreamRepoName = 'AHPU_NEXT';
+const String kUpstreamRepoUrl =
+    'https://github.com/$kUpstreamRepoOwner/$kUpstreamRepoName';
+
+/// 社区版（CE）仓库主页地址。
+const String kCommunityEditionRepoUrl =
+    'https://github.com/AHPU-Open/AHPU_NEXT-CE';
+
+/// 当前发行版对应的仓库主页地址（用于更新检查、皮肤广场与开源声明）。
+const String kRepoOwner = String.fromEnvironment(
+  'APP_REPO_OWNER',
+  defaultValue: 'goesblank',
+);
+const String kRepoName = String.fromEnvironment(
+  'APP_REPO_NAME',
+  defaultValue: 'AHPU_NEXT',
+);
 const String kRepoUrl = 'https://github.com/$kRepoOwner/$kRepoName';
 
 /// 默认 iOS SideStore / AltStore 订阅源地址（直连源与国内镜像源）。

@@ -57,6 +57,21 @@ ResponseBody _plainBody(
 }
 
 void main() {
+  group('Dual-edition (Official vs CE) metadata defaults', () {
+    test('defaults to official edition pointing at goesblank/AHPU_NEXT', () {
+      expect(kAppEdition, 'official');
+      expect(kIsCommunityEdition, isFalse);
+      expect(kAppName, 'AHPU Next');
+      expect(kRepoOwner, 'goesblank');
+      expect(kRepoName, 'AHPU_NEXT');
+      expect(kUpstreamRepoUrl, 'https://github.com/goesblank/AHPU_NEXT');
+      expect(
+        kCommunityEditionRepoUrl,
+        'https://github.com/AHPU-Open/AHPU_NEXT-CE',
+      );
+    });
+  });
+
   group('AppReleaseInfo iOS IPA & SideInstaller metadata', () {
     test('parses IPA fields from latest.json and builds official SideInstaller URL', () {
       const String sha =

@@ -86,6 +86,15 @@
 - **应用内国内多源加速更新**：Android 端支持「我的 → 关于 → 检查更新」与通知栏后台下载、跨多版本直达最新正式版及强制 SHA-256 校验；iOS 端自动展示 IPA 校验信息，支持跳转官方 SideInstaller 一键安装与一键复制 SideStore 国内订阅源。
 - **永久统一签名（Android）**：正式版始终使用同一独立 RSA-2048 Release 签名密钥构建，跨版本升级直接覆盖安装，完整保留本机登录状态、缓存与已安装皮肤。
 
+### 本体与社区版（CE）双轨生态
+
+本项目采用「**本体（Official）+ 社区版（CE）**」双轨开源协作模式（类似 PCL2 与 PCL2-CE）：
+
+| 版本 | 仓库 | 定位与特点 | 共存能力 |
+| :--- | :--- | :--- | :--- |
+| **本体（Official）** | [`goesblank/AHPU_NEXT`](https://github.com/goesblank/AHPU_NEXT)（当前仓库） | 稳定、克制、高频校园刚需，保持官方独家签名 | `com.goesblank.ahpu_next` / `com.goesblank.ahpu-next` |
+| **社区版（CE）** | [`AHPU-Open/AHPU_NEXT-CE`](https://github.com/AHPU-Open/AHPU_NEXT-CE) | 开放开源社区共同维护，孵化实验性功能与魔改特性，定期同步本体并反哺精品 PR | `com.goesblank.ahpu_next.ce` / `com.goesblank.ahpu-next.ce`（**与本体完美同机共存**） |
+
 ---
 
 ## 核心功能全景

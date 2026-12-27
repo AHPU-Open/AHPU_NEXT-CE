@@ -14,7 +14,7 @@
 
     <application
         android:name="${applicationName}"
-        android:label="AHPU Next"
+        android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true"
@@ -54,7 +54,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher"
-            android:label="AHPU Next">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -69,7 +69,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_alt"
             android:roundIcon="@mipmap/ic_launcher_alt"
-            android:label="AHPU Next">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -84,7 +84,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_mascot"
             android:roundIcon="@mipmap/ic_launcher_mascot"
-            android:label="AHPU Next">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -99,7 +99,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_mascot_color"
             android:roundIcon="@mipmap/ic_launcher_mascot_color"
-            android:label="AHPU Next">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -114,7 +114,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_starry"
             android:roundIcon="@mipmap/ic_launcher_starry"
-            android:label="AHPU Next">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -129,7 +129,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_crest_ivory"
             android:roundIcon="@mipmap/ic_launcher_crest_ivory"
-            android:label="AHPU Next">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -144,7 +144,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_crest_crimson"
             android:roundIcon="@mipmap/ic_launcher_crest_crimson"
-            android:label="AHPU Next">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -159,7 +159,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_crest_minimal"
             android:roundIcon="@mipmap/ic_launcher_crest_minimal"
-            android:label="AHPU Next">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
