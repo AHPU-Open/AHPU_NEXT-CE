@@ -310,16 +310,18 @@ class ProfileTab extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              if (defaultTargetPlatform != TargetPlatform.iOS)
-                                PrismListTile(
-                                  title: '课表实况通知',
-                                  subtitle: s.liveUpdatesSummaryLabel,
-                                  leadingIcon:
-                                      Icons.notifications_active_outlined,
-                                  minimalIcon: true,
-                                  onTap: () =>
-                                      context.push('/settings/live-updates'),
-                                ),
+                              PrismListTile(
+                                title:
+                                    defaultTargetPlatform == TargetPlatform.iOS
+                                    ? '灵动岛与课表实况'
+                                    : '课表实况通知',
+                                subtitle: s.liveUpdatesSummaryLabel,
+                                leadingIcon:
+                                    Icons.notifications_active_outlined,
+                                minimalIcon: true,
+                                onTap: () =>
+                                    context.push('/settings/live-updates'),
+                              ),
                               PrismListTile(
                                 title: '本学期学业与生活报告',
                                 subtitle: '汇总课表早八、绩点五育与校园人格徽章',

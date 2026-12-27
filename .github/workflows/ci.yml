@@ -244,20 +244,48 @@ jobs:
           assert ver, "Missing CFBundleShortVersionString"
           assert build, "Missing CFBundleVersion"
           assert bid == "com.goesblank.ahpu-next", f"Unexpected bundle id: {bid}"
+          assert info.get("NSSupportsLiveActivities") is True, "Missing NSSupportsLiveActivities in Runner Info.plist"
+          assert "group.com.goesblank.ahpu-next" in (info.get("ALTAppGroups") or []), "Missing ALTAppGroups in Runner Info.plist"
           assert ats.get("NSAllowsLocalNetworking") is True, "Missing NSAllowsLocalNetworking"
           assert len(domains) >= 5, f"Too few ATS exception domains: {len(domains)}"
 
           alt_check = app_dir / "app_icon_alt@3x.png"
           assert alt_check.is_file(), f"Alternate icon missing from bundle root: {alt_check}"
-          print(f"OK: Runner.app verified (bundle={bid}, version={ver}+{build}, ats_domains={len(domains)})")
+
+          ext_dir = app_dir / "PlugIns" / "AhpuWidgetExtension.appex"
+          assert ext_dir.is_dir(), f"WidgetKit/LiveActivity extension missing: {ext_dir}"
+          ext_plist_path = ext_dir / "Info.plist"
+          with ext_plist_path.open("rb") as f:
+              ext_info = plistlib.load(f)
+          assert ext_info.get("CFBundleIdentifier") == "com.goesblank.ahpu-next.AhpuWidgetExtension"
+          assert str(ext_info.get("CFBundleShortVersionString", "")).strip() == ver, (
+              f"Extension version mismatch: {ext_info.get('CFBundleShortVersionString')} != {ver}"
+          )
+          assert str(ext_info.get("CFBundleVersion", "")).strip() == build, (
+              f"Extension build mismatch: {ext_info.get('CFBundleVersion')} != {build}"
+          )
+          assert ext_info.get("NSSupportsLiveActivities") is True, "Missing NSSupportsLiveActivities in extension"
+          print(f"OK: Runner.app + AhpuWidgetExtension.appex verified (bundle={bid}, version={ver}+{build}, ats_domains={len(domains)})")
           PY
 
+          file "$APP_DIR/PlugIns/AhpuWidgetExtension.appex/AhpuWidgetExtension" | grep -q 'arm64'
+
+          # 1) 完整版 IPA（含 WidgetKit 桌面小组件 + ActivityKit 灵动岛）
           STAGE_DIR="$RUNNER_TEMP/ipa_stage"
           rm -rf "$STAGE_DIR"
           mkdir -p "$STAGE_DIR/Payload"
           cp -R "$APP_DIR" "$STAGE_DIR/Payload/Runner.app"
           (cd "$STAGE_DIR" && zip -qry "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa" Payload)
           ls -lh "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa"
+
+          # 2) 精简无扩展版 Lite IPA（专为 LiveContainer / 免费账号 App ID 紧张场景）
+          LITE_STAGE="$RUNNER_TEMP/ipa_lite_stage"
+          rm -rf "$LITE_STAGE"
+          mkdir -p "$LITE_STAGE/Payload"
+          cp -R "$APP_DIR" "$LITE_STAGE/Payload/Runner.app"
+          rm -rf "$LITE_STAGE/Payload/Runner.app/PlugIns"
+          (cd "$LITE_STAGE" && zip -qry "$RUNNER_TEMP/ahpu-next-ios-lite-unsigned.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/ahpu-next-ios-lite-unsigned.ipa"
 
           BASE_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)"
           python3 tools/generate_altstore_source.py \
@@ -275,11 +303,13 @@ jobs:
           (cd build/ios/iphonesimulator && zip -qry "$RUNNER_TEMP/ahpu-next-ios-simulator.zip" Runner.app)
           ls -lh "$RUNNER_TEMP/ahpu-next-ios-simulator.zip"
 
-      - name: Upload unsigned iOS IPA
+      - name: Upload unsigned iOS IPA (Full + Lite)
         uses: actions/upload-artifact@v6
         with:
           name: ahpu-next-ios-unsigned-ipa
-          path: ${{ runner.temp }}/ahpu-next-ios-unsigned.ipa
+          path: |
+            ${{ runner.temp }}/ahpu-next-ios-unsigned.ipa
+            ${{ runner.temp }}/ahpu-next-ios-lite-unsigned.ipa
           retention-days: 14
           if-no-files-found: error
 

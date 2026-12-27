@@ -304,34 +304,29 @@ class TimetableSettingsPage extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (defaultTargetPlatform != TargetPlatform.iOS) ...<Widget>[
-                    PrismListTile(
-                      title: '桌面小组件',
-                      subtitle: s.widgetSummaryLabel,
-                      onTap: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              TimetableWidgetSettingsPage(controller: controller),
+                  PrismListTile(
+                    title: '桌面小组件',
+                    subtitle: s.widgetSummaryLabel,
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            TimetableWidgetSettingsPage(controller: controller),
+                      ),
+                    ),
+                  ),
+                  PrismListTile(
+                    title: defaultTargetPlatform == TargetPlatform.iOS
+                        ? '灵动岛与课表实况'
+                        : '课表实况通知',
+                    subtitle: s.liveUpdatesSummaryLabel,
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TimetableLiveUpdateSettingsPage(
+                          controller: controller,
                         ),
                       ),
                     ),
-                    PrismListTile(
-                      title: '课表实况通知',
-                      subtitle: s.liveUpdatesSummaryLabel,
-                      onTap: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute<void>(
-                          builder: (_) => TimetableLiveUpdateSettingsPage(
-                            controller: controller,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ] else
-                    const PrismListTile(
-                      title: '桌面小组件与灵动岛',
-                      subtitle: '规划在 Phase 2 推出，当前已原生支持系统本地课表提醒',
-                      showChevron: false,
-                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 14),

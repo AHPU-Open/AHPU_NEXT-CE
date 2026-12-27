@@ -2,10 +2,14 @@
 # frozen_string_literal: true
 
 # 幂等维护 ios/Runner.xcodeproj：
-# 1. 自动注册 ios/Runner/IosNativeBridge.swift 至 Runner Target 的 Compile Sources；
-# 2. 自动注册 ios/Runner/AlternateIcons/*.png 至 Runner Target 的 Copy Bundle Resources；
-# 3. 锁定 IPHONEOS_DEPLOYMENT_TARGET = 14.0 与 PRODUCT_BUNDLE_IDENTIFIER = com.goesblank.ahpu-next；
-# 4. 移除多余 CODE_SIGN_ENTITLEMENTS（避免免费 Apple ID 侧载 Keychain -34018）。
+# 1. 自动注册 ios/Runner/IosNativeBridge.swift、IosLiveActivityController.swift 及
+#    ios/Shared/AhpuLiveAttributes.swift 至 Runner Compile Sources；
+# 2. 自动注册 ios/Runner/AlternateIcons/*.png 至 Runner Copy Bundle Resources；
+# 3. 当 ios/AhpuWidgetExtension/ 存在时，自动创建/维护 AhpuWidgetExtension.appex 扩展目标
+#    （承载 WidgetKit 桌面小组件 + ActivityKit 灵动岛），绑定 Flutter xcconfig、
+#    App Groups entitlements（严禁 keychain-access-groups），并将 Embed App Extensions
+#    插入在 Thin Binary 之前，彻底规避 Xcode "Cycle inside Runner" 报错；
+# 4. 锁定 IPHONEOS_DEPLOYMENT_TARGET = 15.0 与 PRODUCT_BUNDLE_IDENTIFIER = com.goesblank.ahpu-next。
 #
 # 用法：
 #   ruby tools/patch_ios_xcodeproj.rb           # 幂等修补并保存
@@ -25,7 +29,11 @@ ROOT = Pathname.new(__dir__).parent.expand_path
 IOS_DIR = ROOT.join('ios')
 PROJ_PATH = IOS_DIR.join('Runner.xcodeproj')
 RUNNER_DIR = IOS_DIR.join('Runner')
+SHARED_DIR = IOS_DIR.join('Shared')
+WIDGET_DIR = IOS_DIR.join('AhpuWidgetExtension')
 BUNDLE_ID = 'com.goesblank.ahpu-next'
+WIDGET_TARGET_NAME = 'AhpuWidgetExtension'
+WIDGET_BUNDLE_ID = "#{BUNDLE_ID}.#{WIDGET_TARGET_NAME}"
 MIN_IOS = '15.0'
 
 unless PROJ_PATH.directory?
@@ -49,7 +57,34 @@ end
 errors = []
 changes = []
 
-# 1) Build settings: iOS deployment target, Bundle ID, no stray entitlements
+def ensure_group(parent, name, path)
+  existing = parent.children.find { |g| g.isa == 'PBXGroup' && g.display_name == name }
+  return existing if existing
+
+  parent.new_group(name, path)
+end
+
+def ensure_source_in_target(group, target, filename, full_path, errors, changes, label)
+  return unless full_path.file?
+
+  source_phase = target.source_build_phase
+  in_compile = source_phase.files.any? do |bf|
+    bf.file_ref && (bf.file_ref.path == filename || bf.file_ref.real_path == full_path)
+  end
+
+  if VERIFY_ONLY
+    errors << "#{label}: #{filename} exists on disk but is NOT in #{target.name} Compile Sources!" unless in_compile
+  else
+    existing_ref = group.files.find { |f| f.path == filename || f.real_path == full_path }
+    file_ref = existing_ref || group.new_file(filename)
+    unless in_compile
+      source_phase.add_file_reference(file_ref, true)
+      changes << "Added #{filename} to #{target.name} Compile Sources"
+    end
+  end
+end
+
+# 1) Project-level build settings
 project.build_configurations.each do |cfg|
   if cfg.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_s != MIN_IOS
     if VERIFY_ONLY
@@ -60,6 +95,10 @@ project.build_configurations.each do |cfg|
     end
   end
 end
+
+# 2) Runner target build settings
+has_widget_ext = WIDGET_DIR.directory? && WIDGET_DIR.join('Info.plist').file?
+runner_ent_file = RUNNER_DIR.join('Runner.entitlements')
 
 runner_target.build_configurations.each do |cfg|
   if cfg.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_s != MIN_IOS
@@ -73,25 +112,31 @@ runner_target.build_configurations.each do |cfg|
 
   if cfg.build_settings['PRODUCT_BUNDLE_IDENTIFIER'].to_s != BUNDLE_ID
     if VERIFY_ONLY
-      errors << "Runner #{cfg.name} PRODUCT_BUNDLE_IDENTIFIER != #{BUNDLE_ID} (got #{cfg.build_settings['PRODUCT_BUNDLE_IDENTIFIER'].inspect})"
+      errors << "Runner #{cfg.name} PRODUCT_BUNDLE_IDENTIFIER != #{BUNDLE_ID}"
     else
       cfg.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = BUNDLE_ID
       changes << "Set Runner #{cfg.name} PRODUCT_BUNDLE_IDENTIFIER=#{BUNDLE_ID}"
     end
   end
 
-  ent = cfg.build_settings['CODE_SIGN_ENTITLEMENTS'].to_s.strip
-  unless ent.empty?
-    if VERIFY_ONLY
-      errors << "Runner #{cfg.name} unexpectedly sets CODE_SIGN_ENTITLEMENTS=#{ent} (risk of sideload Keychain -34018)"
-    else
-      cfg.build_settings.delete('CODE_SIGN_ENTITLEMENTS')
-      changes << "Cleared Runner #{cfg.name} CODE_SIGN_ENTITLEMENTS"
+  if has_widget_ext && runner_ent_file.file?
+    expected_ent = 'Runner/Runner.entitlements'
+    if cfg.build_settings['CODE_SIGN_ENTITLEMENTS'].to_s != expected_ent
+      if VERIFY_ONLY
+        errors << "Runner #{cfg.name} CODE_SIGN_ENTITLEMENTS != #{expected_ent}"
+      else
+        cfg.build_settings['CODE_SIGN_ENTITLEMENTS'] = expected_ent
+        changes << "Set Runner #{cfg.name} CODE_SIGN_ENTITLEMENTS=#{expected_ent}"
+      end
+    end
+    # 校验 Runner.entitlements 绝对不包含 keychain-access-groups（防侧载 -34018）
+    if runner_ent_file.read.include?('keychain-access-groups')
+      errors << 'Runner.entitlements MUST NOT contain keychain-access-groups (sideload -34018 hazard)'
     end
   end
 end
 
-# 同步修正 RunnerTests Bundle ID（若存在）
+# 同步修正 RunnerTests Bundle ID
 tests_target = project.targets.find { |t| t.name == 'RunnerTests' }
 if tests_target
   tests_target.build_configurations.each do |cfg|
@@ -103,27 +148,49 @@ if tests_target
   end
 end
 
-# 2) Register IosNativeBridge.swift in Compile Sources if present on disk
-bridge_file = RUNNER_DIR.join('IosNativeBridge.swift')
-if bridge_file.file?
-  source_phase = runner_target.source_build_phase
-  existing_ref = runner_group.files.find { |f| f.path == 'IosNativeBridge.swift' || f.real_path == bridge_file }
-  in_compile = source_phase.files.any? do |bf|
-    bf.file_ref && (bf.file_ref.path == 'IosNativeBridge.swift' || bf.file_ref.real_path == bridge_file)
-  end
+# 3) Register Runner Swift sources & Shared Swift models
+ensure_source_in_target(
+  runner_group,
+  runner_target,
+  'IosNativeBridge.swift',
+  RUNNER_DIR.join('IosNativeBridge.swift'),
+  errors,
+  changes,
+  'Runner'
+)
+ensure_source_in_target(
+  runner_group,
+  runner_target,
+  'IosLiveActivityController.swift',
+  RUNNER_DIR.join('IosLiveActivityController.swift'),
+  errors,
+  changes,
+  'Runner'
+)
 
-  if VERIFY_ONLY
-    errors << 'IosNativeBridge.swift exists on disk but is NOT in Runner Compile Sources!' unless in_compile
-  else
-    file_ref = existing_ref || runner_group.new_file('IosNativeBridge.swift')
-    unless in_compile
-      source_phase.add_file_reference(file_ref, true)
-      changes << 'Added IosNativeBridge.swift to Runner Compile Sources'
-    end
+shared_group = nil
+if SHARED_DIR.directory?
+  shared_group = project.main_group.children.find { |g| g.isa == 'PBXGroup' && g.display_name == 'Shared' }
+  if !shared_group && !VERIFY_ONLY
+    shared_group = ensure_group(project.main_group, 'Shared', 'Shared')
+    changes << 'Created Shared PBXGroup'
+  end
+  if shared_group
+    ensure_source_in_target(
+      shared_group,
+      runner_target,
+      'AhpuLiveAttributes.swift',
+      SHARED_DIR.join('AhpuLiveAttributes.swift'),
+      errors,
+      changes,
+      'Runner'
+    )
+  elsif VERIFY_ONLY && SHARED_DIR.join('AhpuLiveAttributes.swift').file?
+    errors << 'Shared PBXGroup missing for AhpuLiveAttributes.swift'
   end
 end
 
-# 3) Register AlternateIcons/*.png in Copy Bundle Resources if present on disk
+# 4) Register AlternateIcons/*.png in Runner Copy Bundle Resources
 alt_dir = RUNNER_DIR.join('AlternateIcons')
 if alt_dir.directory?
   pngs = Dir.glob(alt_dir.join('*.png').to_s).sort.map { |p| Pathname.new(p) }
@@ -156,9 +223,173 @@ if alt_dir.directory?
   end
 end
 
+# 5) Register & configure AhpuWidgetExtension.appex target (WidgetKit + ActivityKit)
+if has_widget_ext
+  widget_target = project.targets.find { |t| t.name == WIDGET_TARGET_NAME }
+  if !widget_target
+    if VERIFY_ONLY
+      errors << "Target #{WIDGET_TARGET_NAME} is missing from Runner.xcodeproj!"
+    else
+      widget_target = project.new_target(:app_extension, WIDGET_TARGET_NAME, :ios, MIN_IOS)
+      changes << "Created #{WIDGET_TARGET_NAME} (:app_extension) target"
+    end
+  end
+
+  if widget_target
+    # 确保 Profile 配置存在，并与 Runner 同步 Flutter xcconfig（使 $(FLUTTER_BUILD_NAME)/$(FLUTTER_BUILD_NUMBER) 生效）
+    runner_cfg_by_name = runner_target.build_configurations.each_with_object({}) { |c, h| h[c.name] = c }
+
+    %w[Debug Release Profile].each do |cfg_name|
+      wcfg = widget_target.build_configurations.find { |c| c.name == cfg_name }
+      if !wcfg && !VERIFY_ONLY
+        template = widget_target.build_configurations.find { |c| c.name == 'Release' } || widget_target.build_configurations.first
+        wcfg = project.new(Xcodeproj::Project::Object::XCBuildConfiguration)
+        wcfg.name = cfg_name
+        wcfg.build_settings = template ? template.build_settings.dup : {}
+        widget_target.build_configuration_list.build_configurations << wcfg
+        changes << "Added #{cfg_name} configuration to #{WIDGET_TARGET_NAME}"
+      end
+      next unless wcfg
+
+      runner_cfg = runner_cfg_by_name[cfg_name]
+      expected_xcconfig = runner_cfg&.base_configuration_reference
+      if expected_xcconfig && wcfg.base_configuration_reference != expected_xcconfig
+        if VERIFY_ONLY
+          errors << "#{WIDGET_TARGET_NAME} #{cfg_name} missing base Flutter xcconfig"
+        else
+          wcfg.base_configuration_reference = expected_xcconfig
+          changes << "Linked #{WIDGET_TARGET_NAME} #{cfg_name} to #{expected_xcconfig.path}"
+        end
+      end
+
+      desired_settings = {
+        'PRODUCT_BUNDLE_IDENTIFIER' => WIDGET_BUNDLE_ID,
+        'PRODUCT_NAME' => '$(TARGET_NAME)',
+        'INFOPLIST_FILE' => "#{WIDGET_TARGET_NAME}/Info.plist",
+        'CODE_SIGN_ENTITLEMENTS' => "#{WIDGET_TARGET_NAME}/#{WIDGET_TARGET_NAME}.entitlements",
+        'IPHONEOS_DEPLOYMENT_TARGET' => MIN_IOS,
+        'SWIFT_VERSION' => '5.0',
+        'TARGETED_DEVICE_FAMILY' => '1,2',
+        'SKIP_INSTALL' => 'YES',
+        'APPLICATION_EXTENSION_API_ONLY' => 'YES',
+        'GENERATE_INFOPLIST_FILE' => 'NO',
+        'LD_RUNPATH_SEARCH_PATHS' => '$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks',
+        'CODE_SIGN_STYLE' => 'Automatic',
+      }
+
+      desired_settings.each do |k, v|
+        if wcfg.build_settings[k].to_s != v
+          if VERIFY_ONLY
+            errors << "#{WIDGET_TARGET_NAME} #{cfg_name} #{k} != #{v} (got #{wcfg.build_settings[k].inspect})"
+          else
+            wcfg.build_settings[k] = v
+            changes << "Set #{WIDGET_TARGET_NAME} #{cfg_name} #{k}=#{v}"
+          end
+        end
+      end
+    end
+
+    # 校验扩展 entitlements 不含 keychain-access-groups
+    w_ent_file = WIDGET_DIR.join("#{WIDGET_TARGET_NAME}.entitlements")
+    if w_ent_file.file? && w_ent_file.read.include?('keychain-access-groups')
+      errors << "#{WIDGET_TARGET_NAME}.entitlements MUST NOT contain keychain-access-groups"
+    end
+
+    # 注册 Widget Extension Swift 源文件与共享文件
+    widget_group = project.main_group.children.find { |g| g.isa == 'PBXGroup' && g.display_name == WIDGET_TARGET_NAME }
+    if !widget_group && !VERIFY_ONLY
+      widget_group = ensure_group(project.main_group, WIDGET_TARGET_NAME, WIDGET_TARGET_NAME)
+      changes << "Created #{WIDGET_TARGET_NAME} PBXGroup"
+    end
+
+    if widget_group
+      Dir.glob(WIDGET_DIR.join('*.swift').to_s).sort.each do |swift_path|
+        p = Pathname.new(swift_path)
+        ensure_source_in_target(widget_group, widget_target, p.basename.to_s, p, errors, changes, WIDGET_TARGET_NAME)
+      end
+    end
+
+    if shared_group
+      ensure_source_in_target(
+        shared_group,
+        widget_target,
+        'AhpuLiveAttributes.swift',
+        SHARED_DIR.join('AhpuLiveAttributes.swift'),
+        errors,
+        changes,
+        WIDGET_TARGET_NAME
+      )
+    end
+
+    # 确保 Runner 依赖 AhpuWidgetExtension
+    has_dep = runner_target.dependencies.any? { |d| d.target == widget_target }
+    unless has_dep
+      if VERIFY_ONLY
+        errors << "Runner target is missing dependency on #{WIDGET_TARGET_NAME}"
+      else
+        runner_target.add_dependency(widget_target)
+        changes << "Added #{WIDGET_TARGET_NAME} dependency to Runner"
+      end
+    end
+
+    # 确保 Embed App Extensions Copy Files 阶段存在且位于 Thin Binary 之前（避免 Xcode 构建环）
+    embed_phase = runner_target.build_phases.find do |ph|
+      ph.is_a?(Xcodeproj::Project::Object::PBXCopyFilesBuildPhase) &&
+        (ph.name == 'Embed App Extensions' || ph.name == 'Embed Foundation Extensions')
+    end
+
+    if !embed_phase
+      if VERIFY_ONLY
+        errors << 'Runner target is missing Embed App Extensions build phase'
+      else
+        embed_phase = project.new(Xcodeproj::Project::Object::PBXCopyFilesBuildPhase)
+        embed_phase.name = 'Embed App Extensions'
+        embed_phase.symbol_dst_subfolder_spec = :plug_ins
+        thin_idx = runner_target.build_phases.index do |ph|
+          ph.is_a?(Xcodeproj::Project::Object::PBXShellScriptBuildPhase) && ph.name == 'Thin Binary'
+        end
+        if thin_idx
+          runner_target.build_phases.insert(thin_idx, embed_phase)
+        else
+          runner_target.build_phases << embed_phase
+        end
+        changes << 'Created Embed App Extensions build phase before Thin Binary'
+      end
+    else
+      thin_idx = runner_target.build_phases.index do |ph|
+        ph.is_a?(Xcodeproj::Project::Object::PBXShellScriptBuildPhase) && ph.name == 'Thin Binary'
+      end
+      embed_idx = runner_target.build_phases.index(embed_phase)
+      if thin_idx && embed_idx && embed_idx > thin_idx
+        if VERIFY_ONLY
+          errors << 'Embed App Extensions phase is positioned AFTER Thin Binary (Xcode cycle risk)'
+        else
+          runner_target.build_phases.delete(embed_phase)
+          runner_target.build_phases.insert(thin_idx, embed_phase)
+          changes << 'Reordered Embed App Extensions before Thin Binary'
+        end
+      end
+    end
+
+    if embed_phase
+      prod_ref = widget_target.product_reference
+      already_embedded = embed_phase.files.any? { |bf| bf.file_ref == prod_ref }
+      unless already_embedded
+        if VERIFY_ONLY
+          errors << "#{WIDGET_TARGET_NAME}.appex is NOT embedded in Runner Embed App Extensions phase"
+        else
+          bf = embed_phase.add_file_reference(prod_ref, true)
+          bf.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
+          changes << "Embedded #{WIDGET_TARGET_NAME}.appex into Runner PlugIns"
+        end
+      end
+    end
+  end
+end
+
 if VERIFY_ONLY
   if errors.empty?
-    puts 'OK: ios/Runner.xcodeproj verification passed.'
+    puts 'OK: ios/Runner.xcodeproj verification passed (Runner + AhpuWidgetExtension + AlternateIcons).'
     exit 0
   else
     errors.each { |err| warn "VERIFY FAIL: #{err}" }

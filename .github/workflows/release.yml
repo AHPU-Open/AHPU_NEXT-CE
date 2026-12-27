@@ -194,12 +194,14 @@ jobs:
           set -euo pipefail
           flutter build ios --release --no-codesign --dart-define=APP_CHANNEL=release
 
-      - name: Package & verify unsigned Release IPA
+      - name: Package & verify unsigned Release IPA (Full + Lite)
         run: |
           set -euo pipefail
           APP_DIR="build/ios/iphoneos/Runner.app"
           test -d "$APP_DIR"
           file "$APP_DIR/Runner" | grep -q 'arm64'
+          test -d "$APP_DIR/PlugIns/AhpuWidgetExtension.appex"
+          file "$APP_DIR/PlugIns/AhpuWidgetExtension.appex/AhpuWidgetExtension" | grep -q 'arm64'
 
           STAGE_DIR="$RUNNER_TEMP/ipa_stage"
           rm -rf "$STAGE_DIR"
@@ -208,11 +210,21 @@ jobs:
           (cd "$STAGE_DIR" && zip -qry "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa" Payload)
           ls -lh "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa"
 
+          LITE_STAGE="$RUNNER_TEMP/ipa_lite_stage"
+          rm -rf "$LITE_STAGE"
+          mkdir -p "$LITE_STAGE/Payload"
+          cp -R "$APP_DIR" "$LITE_STAGE/Payload/Runner.app"
+          rm -rf "$LITE_STAGE/Payload/Runner.app/PlugIns"
+          (cd "$LITE_STAGE" && zip -qry "$RUNNER_TEMP/ahpu-next-ios-lite-unsigned.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/ahpu-next-ios-lite-unsigned.ipa"
+
       - name: Upload Release IPA artifact for publishing
         uses: actions/upload-artifact@v6
         with:
           name: release-ios-ipa
-          path: ${{ runner.temp }}/ahpu-next-ios-unsigned.ipa
+          path: |
+            ${{ runner.temp }}/ahpu-next-ios-unsigned.ipa
+            ${{ runner.temp }}/ahpu-next-ios-lite-unsigned.ipa
           retention-days: 1
           if-no-files-found: error
 
@@ -271,11 +283,15 @@ jobs:
           fi
 
           # 追加 iOS 未签名 IPA 校验与侧载指引至 Release 正文
+          LITE_IPA_PATH="release-artifacts/release-ios-ipa/ahpu-next-ios-lite-unsigned.ipa"
+          LITE_IPA_SHA256=$(sha256sum "$LITE_IPA_PATH" | awk '{print $1}')
           {
             echo ""
-            echo "### iOS 未签名侧载版（iOS 15.0+）"
-            echo "- 安装包：\`ahpu-next-ios-unsigned.ipa\`（$((IPA_SIZE / 1024 / 1024)) MB）"
-            echo "- IPA SHA-256：\`${IPA_SHA256}\`"
+            echo "### iOS 未签名侧载版（iOS 15.0+，灵动岛需 iOS 16.2+）"
+            echo "- **完整版（含 WidgetKit 桌面小组件 + ActivityKit 灵动岛）**：\`ahpu-next-ios-unsigned.ipa\`（$((IPA_SIZE / 1024 / 1024)) MB）"
+            echo "  - SHA-256：\`${IPA_SHA256}\`"
+            echo "- **精简版（无扩展目标，适配 LiveContainer / 免费账号 App ID 紧张场景）**：\`ahpu-next-ios-lite-unsigned.ipa\`"
+            echo "  - SHA-256：\`${LITE_IPA_SHA256}\`"
             echo "- SideStore / AltStore 国内加速源：\`https://fastly.jsdelivr.net/gh/${REPO_SLUG}@release-meta/altstore-source-cn.json\`"
             echo "- 完整安装与 SideInstaller 分流教程见 [docs/IOS_INSTALL_GUIDE.md](https://github.com/${REPO_SLUG}/blob/main/docs/IOS_INSTALL_GUIDE.md)"
           } >> release_body.md
@@ -340,6 +356,7 @@ jobs:
           files: |
             release-artifacts/release-android-apk/app-release.apk
             release-artifacts/release-ios-ipa/ahpu-next-ios-unsigned.ipa
+            release-artifacts/release-ios-ipa/ahpu-next-ios-lite-unsigned.ipa
             latest.json
             altstore-source.json
             altstore-source-cn.json

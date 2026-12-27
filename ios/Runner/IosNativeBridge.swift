@@ -4,6 +4,7 @@ import Flutter
 import UIKit
 import UserNotifications
 import WebKit
+import WidgetKit
 
 /// AHPU Next iOS 原生通道桥接（与 lib/core/native/native_bridge.dart 对齐）。
 ///
@@ -41,9 +42,22 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
     UNUserNotificationCenter.current().delegate = self
   }
 
-  /// 处理来自「文件」/ QQ / 微信「拷贝到 AHPU Next」传入的 `.ahputheme` / `.zip` 文件。
+  /// 处理来自「文件」/ QQ / 微信「拷贝到 AHPU Next」的 `.ahputheme` 文件，
+  /// 以及来自桌面小组件与灵动岛点击的 `ahpunext://` 深度链接。
   @discardableResult
   func handleIncomingUrl(_ url: URL) -> Bool {
+    if url.scheme?.lowercased() == "ahpunext" {
+      let host = (url.host ?? "").lowercased()
+      switch host {
+      case "electricity":
+        handleIncomingRoute("/electricity")
+      case "exam", "exams":
+        handleIncomingRoute("/timetable")
+      default:
+        handleIncomingRoute("/timetable")
+      }
+      return true
+    }
     guard url.isFileURL else { return false }
     let ext = url.pathExtension.lowercased()
     guard ext == "ahputheme" || ext == "zip" else { return false }
@@ -187,32 +201,45 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       result(["ok": false, "unsupported": true])
 
     case "getLiveUpdateCapability":
-      result([
-        "sdkInt": 0,
-        "supportsPromoted": false,
-        "canPostPromoted": false,
-        "notificationsEnabled": true,
-        "canScheduleExactAlarms": true,
-      ])
+      IosLiveActivityController.shared.getCapability { cap in
+        result(cap)
+      }
 
-    case "getLiveUpdateStatus", "restoreLiveUpdate":
-      result([
-        "status": "disabled",
-        "enabled": false,
-        "sdkInt": 0,
-        "notificationsEnabled": true,
-        "supportsPromoted": false,
-        "canPostPromoted": false,
-        "canScheduleExactAlarms": true,
-      ])
+    case "getLiveUpdateStatus":
+      IosLiveActivityController.shared.getStatus { status in
+        result(status)
+      }
+
+    case "restoreLiveUpdate":
+      IosLiveActivityController.shared.restoreAndSync { status in
+        result(status)
+      }
+
+    case "openLiveUpdateSettings":
+      openNotificationSettings(result: result)
+
+    case "previewLiveUpdate":
+      let scenario = (args?["scenario"] as? String) ?? "class_upcoming"
+      let useReal = (args?["useRealSchedule"] as? Bool) ?? false
+      IosLiveActivityController.shared.preview(scenario: scenario, useRealSchedule: useReal) { ok in
+        result(ok)
+      }
+
+    case "syncWidgets":
+      let payloadJson = (args?["payloadJson"] as? String) ?? ""
+      if !payloadJson.isEmpty {
+        AhpuSharedStore.savePayload(payloadJson)
+        WidgetCenter.shared.reloadAllTimelines()
+        IosLiveActivityController.shared.syncFromPayload(payloadJson)
+        result(true)
+      } else {
+        result(false)
+      }
 
     case "pinWidget":
       result("manual")
 
-    case "syncWidgets",
-         "openLiveUpdateSettings",
-         "openExactAlarmSettings",
-         "previewLiveUpdate",
+    case "openExactAlarmSettings",
          "openBatterySettings",
          "canRequestPackageInstalls",
          "openInstallUnknownAppsSettings",

@@ -139,6 +139,25 @@
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>ALTAppGroups</key>
+	<array>
+		<string>group.com.goesblank.ahpu-next</string>
+	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.goesblank.ahpu-next</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ahpunext</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>https</string>

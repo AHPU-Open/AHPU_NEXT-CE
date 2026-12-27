@@ -163,26 +163,45 @@ void main() {
     );
 
     testWidgets(
-      'TimetableSettingsPage hides Android widgets/live updates on iOS',
+      'TimetableSettingsPage exposes iOS widgets/Dynamic Island and iOS notification guide',
       (WidgetTester tester) async {
         final TimetableController ctrl = TimetableController();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: PrismTheme.build(brightness: Brightness.light),
-          home: TimetableSettingsPage(controller: ctrl),
-        ),
-      );
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: PrismTheme.build(brightness: Brightness.light),
+            home: TimetableSettingsPage(controller: ctrl),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('桌面小组件与灵动岛'), findsOneWidget);
-      expect(find.text('课表实况通知'), findsNothing);
-      await tester.scrollUntilVisible(
-        find.text('通知权限设置'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('通知权限设置'), findsOneWidget);
-      expect(find.text('后台运行设置'), findsNothing);
+        expect(find.text('桌面小组件'), findsOneWidget);
+        expect(find.text('灵动岛与课表实况'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('通知权限设置'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('通知权限设置'), findsOneWidget);
+        expect(find.text('后台运行设置'), findsNothing);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+
+    testWidgets(
+      'TimetableLiveUpdateSettingsPage renders iOS Dynamic Island labels without exact-alarm pill',
+      (WidgetTester tester) async {
+        final TimetableController ctrl = TimetableController();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: PrismTheme.build(brightness: Brightness.light),
+            home: TimetableLiveUpdateSettingsPage(controller: ctrl),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('灵动岛与实时活动'), findsOneWidget);
+        expect(find.text('iOS 实时活动权限'), findsOneWidget);
+        expect(find.text('准时闹钟权限'), findsNothing);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );

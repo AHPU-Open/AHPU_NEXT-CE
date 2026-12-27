@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/design/prism.dart';
@@ -148,7 +149,9 @@ class _TimetableLiveUpdateSettingsPageState
                   ? (useRealSchedule
                         ? '已用你的真实课表发送 30 秒实况预览，可查看状态栏胶囊或锁屏卡片'
                         : '已发送「${_scenario.label}」30 秒实况预览，可查看状态栏胶囊或锁屏卡片')
-                  : '当前环境暂不支持发送原生通知，请在 Android 真机测试',
+                  : (defaultTargetPlatform == TargetPlatform.iOS
+                        ? '请确认已在系统设置开启「实时活动」权限，且安装的是完整版 IPA（非无扩展精简版）'
+                        : '当前环境暂不支持发送原生通知，请在 Android 真机测试'),
             ),
           ),
         );
@@ -218,6 +221,16 @@ class _TimetableLiveUpdateSettingsPageState
   }
 
   String _capabilityBannerText() {
+    final bool isIos = defaultTargetPlatform == TargetPlatform.iOS;
+    if (isIos) {
+      if (_capability.supportsPromoted && _capability.canPostPromoted) {
+        return '已支持 iOS 灵动岛与锁屏实时活动';
+      }
+      if (_capability.supportsPromoted) {
+        return 'iOS 实时活动权限待开启';
+      }
+      return '需要 iOS 16.2+ 完整版 IPA';
+    }
     if (!_capability.notificationsEnabled) {
       return '通知权限未开启，请先授权';
     }
@@ -231,6 +244,9 @@ class _TimetableLiveUpdateSettingsPageState
   }
 
   String _headerPillText() {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return _capability.supportsPromoted ? 'iOS 灵动岛' : '需 iOS 16.2+';
+    }
     if (_capability.supportsPromoted) {
       return 'Android 16 原生胶囊';
     }
@@ -240,10 +256,11 @@ class _TimetableLiveUpdateSettingsPageState
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final bool isIos = defaultTargetPlatform == TargetPlatform.iOS;
     return PrismPageScaffold(
       skinPage: PrismSkinPage.timetable,
       appBar: AppBar(
-        title: const Text('课表实况通知'),
+        title: Text(isIos ? '灵动岛与实时活动' : '课表实况通知'),
         actions: <Widget>[
           Padding(
             padding: const EdgeInsets.only(right: 16),
@@ -349,7 +366,7 @@ class _TimetableLiveUpdateSettingsPageState
                           },
                         ),
                         _PermissionHealthPill(
-                          label: 'Android 16 实况权限',
+                          label: isIos ? 'iOS 实时活动权限' : 'Android 16 实况权限',
                           ok: promotedOk,
                           onTap: () async {
                             await NativeBridge.instance
@@ -357,15 +374,16 @@ class _TimetableLiveUpdateSettingsPageState
                             await _refreshRuntimeState();
                           },
                         ),
-                        _PermissionHealthPill(
-                          label: '准时闹钟权限',
-                          ok: exactAlarmOk,
-                          onTap: () async {
-                            await NativeBridge.instance
-                                .openExactAlarmSettings();
-                            await _refreshRuntimeState();
-                          },
-                        ),
+                        if (!isIos)
+                          _PermissionHealthPill(
+                            label: '准时闹钟权限',
+                            ok: exactAlarmOk,
+                            onTap: () async {
+                              await NativeBridge.instance
+                                  .openExactAlarmSettings();
+                              await _refreshRuntimeState();
+                            },
+                          ),
                       ],
                     ),
                   ],
@@ -854,7 +872,9 @@ class _TimetableLiveUpdateSettingsPageState
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        '仅遵循 Android 标准通知规范：Android 16+ 自动升级为原生胶囊，Android 7–15 及未开放原生接口的国产 ROM 自动降级为锁屏/通知栏置顶倒计时卡。不接入厂商私有推送 SDK，不提供针对特定国产 ROM 的私有保活定制，数据仅留本机。',
+                        isIos
+                            ? '遵循 Apple ActivityKit 标准规范（iOS 16.2+）：无后台推送服务器，在前台刷新/同步课表时自动更新灵动岛与锁屏实时活动，并由系统原生实时走秒至开课/开考时刻；完整版 IPA 原生支持，LiveContainer 精简版不含扩展目标。'
+                            : '仅遵循 Android 标准通知规范：Android 16+ 自动升级为原生胶囊，Android 7–15 及未开放原生接口的国产 ROM 自动降级为锁屏/通知栏置顶倒计时卡。不接入厂商私有推送 SDK，不提供针对特定国产 ROM 的私有保活定制，数据仅留本机。',
                         style: PrismTypography.caption1.copyWith(
                           color: p.textSecondary,
                           height: 1.45,

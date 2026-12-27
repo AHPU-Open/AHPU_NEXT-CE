@@ -2,8 +2,11 @@
 
 AHPU Next iOS 版基于 Flutter 3.47.4 与 Swift 原生桥接构建（支持 **iOS 15.0+**），**完全免费、开源（GNU GPL v3.0）、零第三方中转服务器**。账号凭据仅通过本机 iOS 钥匙串（Keychain）加密保存，不开启多余的 Keychain Access Group / App Group 权限，原生兼容各类免费 Apple ID 侧载工具。
 
-> **当前 Phase 1 已完整支持**：金智统一认证（含 WebView HttpOnly Cookie 自动回流）、校内外 WebVPN 自动切换、课表/成绩/考试/4.0 绩点沙盘/第二课堂/宿舍电费/学期报告、系统原生课前/考前/次日通知提醒、`.ahputheme` 皮肤包外部直导与在线皮肤广场、8 款应用图标原地切换（仅真机独立安装生效）。
-> **Phase 2 规划**：WidgetKit 桌面小组件与 ActivityKit 灵动岛（需独立 `.appex` 扩展目标与 App Groups，为保证 Phase 1 免费侧载 100% 稳定，暂延后至 Phase 2）。
+> **当前已完整支持**：金智统一认证（含 WebView HttpOnly Cookie 自动回流）、校内外 WebVPN 自动切换、课表/成绩/考试/4.0 绩点沙盘/第二课堂/宿舍电费/学期报告、系统原生课前/考前/次日通知提醒、**WidgetKit 桌面小组件（2×2 / 4×2 今明双栏 / 4×4，含皮肤壁纸联动与下课按分自动翻页）**、**ActivityKit 灵动岛与锁屏实时活动（iOS 16.2+，三态极简无进度条，原生实时走秒倒计时）**、`.ahputheme` 皮肤包外部直导与在线皮肤广场、8 款应用图标原地切换（仅真机独立安装生效）。
+>
+> **双版本 IPA 选择指南**：
+> - **`ahpu-next-ios-unsigned.ipa`（完整版，推荐）**：内置单一 `AhpuWidgetExtension.appex` 扩展目标（同时承载桌面小组件与灵动岛），内置 `ALTAppGroups` 动态重映射，适配 SideStore / SideInstaller / Sideloadly / TrollStore 独立侧载（占用 2 个免费 App ID：主 App + 扩展）。
+> - **`ahpu-next-ios-lite-unsigned.ipa`（精简无扩展版）**：移除了 `PlugIns/*.appex`，专为 **LiveContainer** 或免费 Apple ID 名额/App ID 极度紧张的场景准备（不含桌面小组件与灵动岛，其余全部主 App 功能完全一致）。
 
 ---
 
