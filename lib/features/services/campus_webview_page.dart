@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -41,6 +42,21 @@ class CampusWebViewPage extends StatefulWidget {
   static const String defaultMobileUserAgent =
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+  /// 标准 iOS 移动端 Safari UA。
+  static const String defaultIosMobileUserAgent =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) '
+      'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 '
+      'Mobile/15E148 Safari/604.1';
+
+  /// 按目标平台返回最匹配的移动端 WebView User-Agent。
+  static String resolveMobileUserAgent({TargetPlatform? platform}) {
+    final TargetPlatform effective = platform ?? defaultTargetPlatform;
+    if (effective == TargetPlatform.iOS) {
+      return defaultIosMobileUserAgent;
+    }
+    return defaultMobileUserAgent;
+  }
 
   final String title;
   final String? directUrl;
@@ -258,8 +274,13 @@ class CampusWebViewPage extends StatefulWidget {
         desc.contains('ERR_CACHE_MISS')) {
       return true;
     }
-    // Android WebView 常见无害中断码：-1 (ERROR_UNKNOWN on redirect cancel) / -10 (UNSUPPORTED_SCHEME)
-    if (err.errorCode == -10) return true;
+    // Android WebView 常见无害中断码：-10 (UNSUPPORTED_SCHEME)
+    // iOS WKWebView 常见无害重定向/取消码：-999 (NSURLErrorCancelled) / 102 (FrameLoadInterruptedByPolicyChange)
+    if (err.errorCode == -10 ||
+        err.errorCode == -999 ||
+        err.errorCode == 102) {
+      return true;
+    }
     final String? u = err.url;
     if (u != null) {
       final Uri? parsed = Uri.tryParse(u);
@@ -468,7 +489,7 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
       late final WebViewController ctrl;
       ctrl = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setUserAgent(CampusWebViewPage.defaultMobileUserAgent)
+        ..setUserAgent(CampusWebViewPage.resolveMobileUserAgent())
         ..setNavigationDelegate(
           NavigationDelegate(
             onProgress: (int progress) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -134,7 +135,13 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
     final AppReleaseInfo rel = widget.release;
-    final String sizeText = _formatBytes(rel.sizeBytes);
+    final bool isIos = defaultTargetPlatform == TargetPlatform.iOS;
+    final String sizeText = _formatBytes(
+      isIos ? rel.ipaSizeBytes : rel.sizeBytes,
+    );
+    final bool hasValidChecksum = isIos
+        ? rel.hasValidIpaSha256
+        : rel.hasValidSha256;
 
     return ValueListenableBuilder<AppUpdateDownloadState>(
       valueListenable: widget.service.downloadState,
@@ -171,7 +178,7 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
                         ? p.onAccentContainer
                         : p.onSuccessContainer,
                   ),
-                  if (rel.hasValidSha256)
+                  if (hasValidChecksum)
                     PrismStatusChip(
                       label: 'SHA-256 强校验',
                       backgroundColor: p.successContainer,
@@ -310,7 +317,80 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
                 ),
               ],
               const SizedBox(height: 16),
-              if (rel.apkUrl.isNotEmpty) ...<Widget>[
+              if (isIos) ...<Widget>[
+                if (rel.ipaUrl.isNotEmpty) ...<Widget>[
+                  FilledButton.icon(
+                    onPressed: () {
+                      final String sideUrl = rel.buildSideInstallerUrl(
+                        useMirror: true,
+                      );
+                      unawaited(_openExternal(sideUrl));
+                    },
+                    icon: const Icon(Icons.bolt_rounded, size: 18),
+                    label: const Text(
+                      '通过 SideInstaller 一键安装',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () async {
+                          final String src = rel.effectiveAltStoreSourceCnUrl;
+                          await Clipboard.setData(ClipboardData(text: src));
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                '已复制 SideStore 国内加速源地址，打开 SideStore → Sources → + 粘贴即可订阅更新',
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.rss_feed_rounded, size: 16),
+                        label: const Text(
+                          '复制 SideStore 源',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          final String target = rel.ipaUrl.isNotEmpty
+                              ? rel.ipaUrl
+                              : rel.htmlUrl;
+                          unawaited(_openExternal(target));
+                        },
+                        icon: const Icon(Icons.download_rounded, size: 16),
+                        label: const Text(
+                          '下载 IPA',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                PrismBlock(
+                  color: p.surfaceBlock,
+                  child: Text(
+                    '提示：SideInstaller 仅限官网 sideinstaller.net（v2.7.0+，Anisette 保持 Auto，警惕钓鱼站 .com）；若 Loopback 下拉取超时，可先开代理在 Safari 下载 .ipa 到「文件」，再切 WireGuard Loopback 本地导入。',
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textSecondary,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ] else if (rel.apkUrl.isNotEmpty) ...<Widget>[
                 if (downloading)
                   Row(
                     children: <Widget>[

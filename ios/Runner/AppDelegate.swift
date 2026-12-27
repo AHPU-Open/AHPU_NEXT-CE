@@ -12,5 +12,17 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    IosNativeBridge.shared.attach(messenger: engineBridge.applicationRegistrar.messenger())
+  }
+
+  override func application(
+    _ app: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    if IosNativeBridge.shared.handleIncomingUrl(url) {
+      return true
+    }
+    return super.application(app, open: url, options: options)
   }
 }

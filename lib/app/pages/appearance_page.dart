@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -325,7 +326,9 @@ class _AppearancePageState extends State<AppearancePage> {
         content: Text(
           ok
               ? '已原地切换桌面图标为「${preset.label}」，部分桌面需数秒刷新'
-              : '当前环境不支持原生图标切换（仅 Android 实机生效）',
+              : (defaultTargetPlatform == TargetPlatform.iOS
+                    ? '当前环境不支持原生图标切换（模拟器或 LiveContainer 容器不支持，请使用真机独立侧载安装）'
+                    : '当前环境不支持原生图标切换（仅 Android / iOS 真机生效）'),
         ),
       ),
     );

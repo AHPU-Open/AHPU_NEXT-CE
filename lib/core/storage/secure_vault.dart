@@ -15,6 +15,9 @@ class _PlatformSecureBackend implements SecureStorageBackend {
   const _PlatformSecureBackend()
       : _storage = const FlutterSecureStorage(
           aOptions: AndroidOptions(),
+          iOptions: IOSOptions(
+            accessibility: KeychainAccessibility.first_unlock,
+          ),
         );
 
   final FlutterSecureStorage _storage;

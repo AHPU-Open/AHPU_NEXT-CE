@@ -25,6 +25,11 @@ class AppReleaseInfo {
     this.apkUrl = '',
     this.sha256 = '',
     this.sizeBytes = 0,
+    this.ipaUrl = '',
+    this.ipaSha256 = '',
+    this.ipaSizeBytes = 0,
+    this.altStoreSourceUrl = '',
+    this.altStoreSourceCnUrl = '',
     this.publishedAt = '',
     this.isPrerelease = false,
     this.mirrors = const <String>[],
@@ -40,6 +45,14 @@ class AppReleaseInfo {
   /// 64 位小写 SHA-256 校验值；非空时下载完成必须严格比对，不匹配即丢弃并切源。
   final String sha256;
   final int sizeBytes;
+
+  /// iOS 未签名 `.ipa` 直链与完整性元信息（可选，兼容历史清单）。
+  final String ipaUrl;
+  final String ipaSha256;
+  final int ipaSizeBytes;
+  final String altStoreSourceUrl;
+  final String altStoreSourceCnUrl;
+
   final String publishedAt;
   final bool isPrerelease;
 
@@ -54,7 +67,41 @@ class AppReleaseInfo {
   /// 是否携带合法的 64 位 SHA-256 哈希。
   bool get hasValidSha256 => _sha256Re.hasMatch(sha256.trim());
 
+  /// 是否携带合法的 iOS IPA 64 位 SHA-256 哈希。
+  bool get hasValidIpaSha256 => _sha256Re.hasMatch(ipaSha256.trim());
+
   String get normalizedSha256 => sha256.trim().toLowerCase();
+
+  /// 返回带国内镜像加速的 IPA 链接（用于 Loopback VPN 下拉取兜底；无镜像时退回直链）。
+  String get mirroredIpaUrl {
+    final String raw = ipaUrl.trim();
+    if (raw.isEmpty) return '';
+    if (mirrors.isNotEmpty && raw.startsWith('https://github.com/')) {
+      final String prefix = mirrors.first.endsWith('/')
+          ? mirrors.first
+          : '${mirrors.first}/';
+      return '$prefix$raw';
+    }
+    return raw;
+  }
+
+  /// 构造 SideInstaller 官方一键安装中转链接（`https://sideinstaller.net/open.html?url=...`）。
+  String buildSideInstallerUrl({bool useMirror = true}) {
+    final String target = (useMirror ? mirroredIpaUrl : ipaUrl.trim()).trim();
+    if (target.isEmpty) return '';
+    return '$kSideInstallerOpenBaseUrl?url=${Uri.encodeComponent(target)}';
+  }
+
+  /// 有效的 SideStore / AltStore 国内加速订阅源地址。
+  String get effectiveAltStoreSourceCnUrl =>
+      altStoreSourceCnUrl.trim().isNotEmpty
+      ? altStoreSourceCnUrl.trim()
+      : kDefaultAltStoreSourceCnUrl;
+
+  /// 有效的 SideStore / AltStore 直连订阅源地址。
+  String get effectiveAltStoreSourceUrl => altStoreSourceUrl.trim().isNotEmpty
+      ? altStoreSourceUrl.trim()
+      : kDefaultAltStoreSourceUrl;
 
   /// 从国内清单 `latest.json` 解析发行版信息。
   static AppReleaseInfo? fromManifestJson(
@@ -86,6 +133,19 @@ class AppReleaseInfo {
       apkUrl: '${decoded['apkUrl'] ?? decoded['apk_url'] ?? ''}'.trim(),
       sha256: '${decoded['sha256'] ?? ''}'.trim().toLowerCase(),
       sizeBytes: int.tryParse('${decoded['sizeBytes'] ?? decoded['size'] ?? 0}') ?? 0,
+      ipaUrl: '${decoded['ipaUrl'] ?? decoded['ipa_url'] ?? ''}'.trim(),
+      ipaSha256: '${decoded['ipaSha256'] ?? decoded['ipa_sha256'] ?? ''}'
+          .trim()
+          .toLowerCase(),
+      ipaSizeBytes:
+          int.tryParse('${decoded['ipaSizeBytes'] ?? decoded['ipa_size'] ?? 0}') ??
+          0,
+      altStoreSourceUrl:
+          '${decoded['altStoreSourceUrl'] ?? decoded['altstore_source_url'] ?? ''}'
+              .trim(),
+      altStoreSourceCnUrl:
+          '${decoded['altStoreSourceCnUrl'] ?? decoded['altstore_source_cn_url'] ?? ''}'
+              .trim(),
       publishedAt: pub.length >= 10 ? pub.substring(0, 10) : pub,
       isPrerelease: decoded['isPrerelease'] == true || decoded['prerelease'] == true,
       mirrors: List<String>.unmodifiable(parsedMirrors),
@@ -103,6 +163,8 @@ class AppReleaseInfo {
     if (tag.isEmpty) return null;
     String apkUrl = '';
     int sizeBytes = 0;
+    String ipaUrl = '';
+    int ipaSizeBytes = 0;
     final Object? assets = raw['assets'];
     if (assets is List) {
       for (final Object? item in assets) {
@@ -110,9 +172,15 @@ class AppReleaseInfo {
           final String name = '${item['name'] ?? ''}'.toLowerCase();
           final String url = '${item['browser_download_url'] ?? ''}'.trim();
           if (name.endsWith('.apk') && url.isNotEmpty) {
-            apkUrl = url;
-            sizeBytes = int.tryParse('${item['size'] ?? 0}') ?? 0;
-            if (name.contains('arm64')) break;
+            if (apkUrl.isEmpty || name.contains('arm64')) {
+              apkUrl = url;
+              sizeBytes = int.tryParse('${item['size'] ?? 0}') ?? 0;
+            }
+          } else if (name.endsWith('.ipa') && url.isNotEmpty) {
+            if (ipaUrl.isEmpty || name.contains('unsigned')) {
+              ipaUrl = url;
+              ipaSizeBytes = int.tryParse('${item['size'] ?? 0}') ?? 0;
+            }
           }
         }
       }
@@ -128,6 +196,8 @@ class AppReleaseInfo {
       apkUrl: apkUrl,
       sha256: shaFromBody,
       sizeBytes: sizeBytes,
+      ipaUrl: ipaUrl,
+      ipaSizeBytes: ipaSizeBytes,
       publishedAt: pub.length >= 10 ? pub.substring(0, 10) : pub,
       isPrerelease: raw['prerelease'] == true,
       sourceLabel: sourceLabel,

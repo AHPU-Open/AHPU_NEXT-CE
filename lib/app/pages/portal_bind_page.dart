@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -564,7 +565,9 @@ class _PortalBindPageState extends State<PortalBindPage> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '凭据仅通过 Android Keystore 加密保存在本机，直连学校金智统一认证中心，自动打通教务、二课、微校园与 WebVPN 全站。',
+                    defaultTargetPlatform == TargetPlatform.iOS
+                        ? '凭据仅通过 iOS 钥匙串（Keychain）加密保存在本机，直连学校金智统一认证中心，自动打通教务、二课、微校园与 WebVPN 全站。'
+                        : '凭据仅通过 Android Keystore 加密保存在本机，直连学校金智统一认证中心，自动打通教务、二课、微校园与 WebVPN 全站。',
                     style: PrismTypography.footnote.copyWith(
                       color: p.textSecondary,
                     ),

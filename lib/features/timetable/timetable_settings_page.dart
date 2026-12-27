@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -171,9 +172,10 @@ class TimetableSettingsPage extends StatelessWidget {
   }
 
   void _showBackgroundGuide(BuildContext context) {
+    final bool isIos = defaultTargetPlatform == TargetPlatform.iOS;
     showPrismSheet<void>(
       context: context,
-      title: '后台运行与提醒权限',
+      title: isIos ? '系统通知与提醒权限' : '后台运行与提醒权限',
       builder: (BuildContext ctx) {
         final PrismPalette p = PrismPalette.of(ctx);
         return Padding(
@@ -184,7 +186,9 @@ class TimetableSettingsPage extends StatelessWidget {
             children: <Widget>[
               PrismBlock(
                 child: Text(
-                  '为保证上课前提醒与每晚次日课表提醒准时送达，请允许本应用发送通知，并在系统电池设置中设为「无限制」或允许自启动。',
+                  isIos
+                      ? '为保证上课前提醒与每晚次日课表提醒准时送达，请允许本应用发送系统通知。若通过 LiveContainer 运行，请在 LiveContainer 设置中手动开启 Fix Local Notification。'
+                      : '为保证上课前提醒与每晚次日课表提醒准时送达，请允许本应用发送通知，并在系统电池设置中设为「无限制」或允许自启动。',
                   style: PrismTypography.footnote.copyWith(
                     color: p.textSecondary,
                     height: 1.5,
@@ -200,12 +204,17 @@ class TimetableSettingsPage extends StatelessWidget {
                 icon: const Icon(Icons.notifications_active_outlined, size: 18),
                 label: const Text('打开系统通知设置'),
               ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: () => NativeBridge.instance.openBatterySettings(),
-                icon: const Icon(Icons.battery_charging_full_rounded, size: 18),
-                label: const Text('打开电池与后台运行设置'),
-              ),
+              if (!isIos) ...<Widget>[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => NativeBridge.instance.openBatterySettings(),
+                  icon: const Icon(
+                    Icons.battery_charging_full_rounded,
+                    size: 18,
+                  ),
+                  label: const Text('打开电池与后台运行设置'),
+                ),
+              ],
             ],
           ),
         );
@@ -295,27 +304,34 @@ class TimetableSettingsPage extends StatelessWidget {
                       ),
                     ),
                   ),
-                  PrismListTile(
-                    title: '桌面小组件',
-                    subtitle: s.widgetSummaryLabel,
-                    onTap: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            TimetableWidgetSettingsPage(controller: controller),
-                      ),
-                    ),
-                  ),
-                  PrismListTile(
-                    title: '课表实况通知',
-                    subtitle: s.liveUpdatesSummaryLabel,
-                    onTap: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => TimetableLiveUpdateSettingsPage(
-                          controller: controller,
+                  if (defaultTargetPlatform != TargetPlatform.iOS) ...<Widget>[
+                    PrismListTile(
+                      title: '桌面小组件',
+                      subtitle: s.widgetSummaryLabel,
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              TimetableWidgetSettingsPage(controller: controller),
                         ),
                       ),
                     ),
-                  ),
+                    PrismListTile(
+                      title: '课表实况通知',
+                      subtitle: s.liveUpdatesSummaryLabel,
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => TimetableLiveUpdateSettingsPage(
+                            controller: controller,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ] else
+                    const PrismListTile(
+                      title: '桌面小组件与灵动岛',
+                      subtitle: '规划在 Phase 2 推出，当前已原生支持系统本地课表提醒',
+                      showChevron: false,
+                    ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -389,8 +405,12 @@ class TimetableSettingsPage extends StatelessWidget {
                         : null,
                   ),
                   PrismListTile(
-                    title: '后台运行设置',
-                    subtitle: '通知权限与电池优化引导',
+                    title: defaultTargetPlatform == TargetPlatform.iOS
+                        ? '通知权限设置'
+                        : '后台运行设置',
+                    subtitle: defaultTargetPlatform == TargetPlatform.iOS
+                        ? '系统通知与 LiveContainer 提醒引导'
+                        : '通知权限与电池优化引导',
                     onTap: () => _showBackgroundGuide(context),
                   ),
                 ],

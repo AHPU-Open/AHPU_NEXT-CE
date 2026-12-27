@@ -25,6 +25,15 @@ const String kRepoOwner = 'goesblank';
 const String kRepoName = 'AHPU_NEXT';
 const String kRepoUrl = 'https://github.com/$kRepoOwner/$kRepoName';
 
+/// 默认 iOS SideStore / AltStore 订阅源地址（直连源与国内镜像源）。
+const String kDefaultAltStoreSourceUrl =
+    'https://cdn.jsdelivr.net/gh/$kRepoOwner/$kRepoName@release-meta/altstore-source.json';
+const String kDefaultAltStoreSourceCnUrl =
+    'https://fastly.jsdelivr.net/gh/$kRepoOwner/$kRepoName@release-meta/altstore-source-cn.json';
+
+/// 官方 SideInstaller 唯一正版中转入口（严禁指向钓鱼站 .com）。
+const String kSideInstallerOpenBaseUrl = 'https://sideinstaller.net/open.html';
+
 /// 官方 QQ 交流反馈群信息（仅展示公开群号与二维码，无任何后端采集）。
 const String kQqGroupNumber = '190749704';
 const String kQqGroupName = 'AHPU Next 交流反馈群';
