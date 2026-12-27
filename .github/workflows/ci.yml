@@ -35,7 +35,7 @@ jobs:
             local pattern="$2"
             local allow="${3:-}"
             local hits
-            hits=$(grep -rInE "$pattern" lib test android README.md PRIVACY.md 2>/dev/null || true)
+            hits=$(grep -rInE "$pattern" lib test android ios README.md PRIVACY.md 2>/dev/null || true)
             if [ -n "$allow" ]; then
               hits=$(printf '%s\n' "$hits" | grep -vE "$allow" || true)
             fi
@@ -85,7 +85,9 @@ jobs:
           exit "$fail"
 
       - name: Theme schema & anti-override guards
-        run: python3 tools/check_theme_guards.py
+        run: |
+          python3 tools/check_theme_guards.py
+          python3 tools/inject_ios_ats.py --self-test
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -171,5 +173,111 @@ jobs:
         with:
           name: ahpu-next-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  build-ios-unsigned:
+    needs: verify
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Register & verify Runner.xcodeproj (Swift sources & alternate icons)
+        run: |
+          set -euo pipefail
+          if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
+            POD_RUBY="$(find /opt/homebrew/Cellar/cocoapods /usr/local/Cellar/cocoapods -name 'xcodeproj.rb' 2>/dev/null | head -n 1 || true)"
+            if [ -n "$POD_RUBY" ]; then
+              LIB_DIR="$(dirname "$POD_RUBY")"
+              GEM_ROOT="$(dirname "$(dirname "$LIB_DIR")")"
+              export GEM_PATH="${GEM_ROOT}:${GEM_PATH:-}"
+            fi
+          fi
+          if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
+            gem install --user-install xcodeproj --no-document
+            export GEM_PATH="$(ruby -e 'print Gem.user_dir'):${GEM_PATH:-}"
+          fi
+          ruby tools/patch_ios_xcodeproj.rb
+          ruby tools/patch_ios_xcodeproj.rb --verify
+
+      - name: Inject iOS ATS cleartext exceptions (build-time only)
+        run: python3 tools/inject_ios_ats.py --plist ios/Runner/Info.plist
+
+      - name: Build unsigned arm64 Release iOS app
+        run: |
+          set -euo pipefail
+          flutter build ios --release --no-codesign --dart-define=APP_CHANNEL=ci
+
+      - name: Package & verify unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_DIR="build/ios/iphoneos/Runner.app"
+          test -d "$APP_DIR"
+          file "$APP_DIR/Runner" | grep -q 'arm64'
+
+          python3 - "$APP_DIR" <<'PY'
+          import pathlib, plistlib, sys
+
+          app_dir = pathlib.Path(sys.argv[1])
+          plist_path = app_dir / "Info.plist"
+          with plist_path.open("rb") as f:
+              info = plistlib.load(f)
+
+          ver = str(info.get("CFBundleShortVersionString", "")).strip()
+          build = str(info.get("CFBundleVersion", "")).strip()
+          bid = str(info.get("CFBundleIdentifier", "")).strip()
+          ats = info.get("NSAppTransportSecurity", {})
+          domains = ats.get("NSExceptionDomains", {})
+
+          assert ver, "Missing CFBundleShortVersionString"
+          assert build, "Missing CFBundleVersion"
+          assert bid == "com.goesblank.ahpu-next", f"Unexpected bundle id: {bid}"
+          assert ats.get("NSAllowsLocalNetworking") is True, "Missing NSAllowsLocalNetworking"
+          assert len(domains) >= 5, f"Too few ATS exception domains: {len(domains)}"
+
+          alt_check = app_dir / "app_icon_alt@3x.png"
+          assert alt_check.is_file(), f"Alternate icon missing from bundle root: {alt_check}"
+          print(f"OK: Runner.app verified (bundle={bid}, version={ver}+{build}, ats_domains={len(domains)})")
+          PY
+
+          STAGE_DIR="$RUNNER_TEMP/ipa_stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+          cp -R "$APP_DIR" "$STAGE_DIR/Payload/Runner.app"
+          (cd "$STAGE_DIR" && zip -qry "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/ahpu-next-ios-unsigned.ipa"
+
+      - name: Build iOS Simulator app (for Appetize.io / simulator inspection)
+        run: |
+          set -euo pipefail
+          flutter build ios --simulator --debug --dart-define=APP_CHANNEL=ci
+          test -d build/ios/iphonesimulator/Runner.app
+          (cd build/ios/iphonesimulator && zip -qry "$RUNNER_TEMP/ahpu-next-ios-simulator.zip" Runner.app)
+          ls -lh "$RUNNER_TEMP/ahpu-next-ios-simulator.zip"
+
+      - name: Upload unsigned iOS IPA
+        uses: actions/upload-artifact@v6
+        with:
+          name: ahpu-next-ios-unsigned-ipa
+          path: ${{ runner.temp }}/ahpu-next-ios-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload iOS Simulator app zip
+        uses: actions/upload-artifact@v6
+        with:
+          name: ahpu-next-ios-simulator-app
+          path: ${{ runner.temp }}/ahpu-next-ios-simulator.zip
           retention-days: 14
           if-no-files-found: error
