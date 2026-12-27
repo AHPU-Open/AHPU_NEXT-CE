@@ -273,17 +273,23 @@ if has_widget_ext
         'SKIP_INSTALL' => 'YES',
         'APPLICATION_EXTENSION_API_ONLY' => 'YES',
         'GENERATE_INFOPLIST_FILE' => 'NO',
-        'LD_RUNPATH_SEARCH_PATHS' => '$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks',
+        'LD_RUNPATH_SEARCH_PATHS' => ['$(inherited)', '@executable_path/Frameworks', '@executable_path/../../Frameworks'],
         'CODE_SIGN_STYLE' => 'Automatic',
       }
 
       desired_settings.each do |k, v|
-        if wcfg.build_settings[k].to_s != v
+        cur = wcfg.build_settings[k]
+        matches = if v.is_a?(Array)
+                    Array(cur).flat_map { |s| s.to_s.split(' ') } == v
+                  else
+                    cur.to_s == v
+                  end
+        unless matches
           if VERIFY_ONLY
-            errors << "#{WIDGET_TARGET_NAME} #{cfg_name} #{k} != #{v} (got #{wcfg.build_settings[k].inspect})"
+            errors << "#{WIDGET_TARGET_NAME} #{cfg_name} #{k} != #{v.inspect} (got #{cur.inspect})"
           else
             wcfg.build_settings[k] = v
-            changes << "Set #{WIDGET_TARGET_NAME} #{cfg_name} #{k}=#{v}"
+            changes << "Set #{WIDGET_TARGET_NAME} #{cfg_name} #{k}=#{v.inspect}"
           end
         end
       end
