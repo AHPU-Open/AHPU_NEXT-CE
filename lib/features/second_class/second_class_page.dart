@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/auth/auth_exceptions.dart';
 import '../../core/design/prism.dart';
 import '../../core/native/platform_helpers.dart';
+import 'second_class_broadcast_sheet.dart';
 import 'second_class_controller.dart';
 import 'second_class_detail_page.dart';
 import 'second_class_models.dart';
@@ -22,9 +23,16 @@ import 'second_class_widgets.dart';
 ///    五育筛选、隐藏已结束、分页加载更多与单条活动加入课表日程；
 /// 3. 我的活动：个人/团队切换、状态筛选、课表日程总开关与一键直达完整详情页。
 class SecondClassPage extends StatefulWidget {
-  const SecondClassPage({super.key, required this.controller});
+  const SecondClassPage({
+    super.key,
+    required this.controller,
+    this.initialTab = 0,
+    this.initialChannel,
+  });
 
   final SecondClassController controller;
+  final int initialTab;
+  final SecondClassChannel? initialChannel;
 
   @override
   State<SecondClassPage> createState() => _SecondClassPageState();
@@ -32,14 +40,19 @@ class SecondClassPage extends StatefulWidget {
 
 class _SecondClassPageState extends State<SecondClassPage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 3, vsync: this);
+  late final TabController _tabs = TabController(
+    length: 3,
+    initialIndex: widget.initialTab.clamp(0, 2),
+    vsync: this,
+  );
   final TextEditingController _searchCtrl = TextEditingController();
 
   FiveEduCategory? _selectedCat;
   String? _selectedTerm;
   bool _noticesExpanded = false;
 
-  SecondClassChannel _channel = SecondClassChannel.latest;
+  late SecondClassChannel _channel =
+      widget.initialChannel ?? SecondClassChannel.latest;
   String _topicValue = '';
   String _topicLabel = '';
   FiveEduCategory? _squareCatFilter;
@@ -58,6 +71,13 @@ class _SecondClassPageState extends State<SecondClassPage>
         unawaited(widget.controller.refreshOverview());
       }
       unawaited(widget.controller.loadTopics());
+      if (_tabs.index == 1 &&
+          (widget.initialChannel != null ||
+              widget.controller.squareActivities.isEmpty)) {
+        unawaited(_reloadSquare());
+      } else if (_tabs.index == 2 && widget.controller.myActivities.isEmpty) {
+        unawaited(widget.controller.loadMyActivities(isTeam: _myTeam));
+      }
     });
   }
 
@@ -97,6 +117,37 @@ class _SecondClassPageState extends State<SecondClassPage>
     });
     _tabs.animateTo(1);
     unawaited(_reloadSquare());
+  }
+
+  void _jumpToEligibleSquare() {
+    setState(() {
+      _squareCatFilter = null;
+      _hideEndedSquare = true;
+      _channel = SecondClassChannel.eligible;
+      _topicValue = '';
+      _topicLabel = '';
+      _searchCtrl.clear();
+    });
+    _tabs.animateTo(1);
+    unawaited(_reloadSquare());
+  }
+
+  Future<void> _triggerManualBroadcast() async {
+    final List<SecondClassActivity> items = await widget.controller
+        .checkNewEligibleActivitiesForBroadcast(force: true);
+    if (!mounted) return;
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('当前暂无可报名的二课活动')));
+      return;
+    }
+    await showSecondClassBroadcastSheet(
+      context,
+      controller: widget.controller,
+      activities: items,
+      onViewAllEligible: _jumpToEligibleSquare,
+    );
   }
 
   void _openDetail(SecondClassActivity activity) {
@@ -606,6 +657,25 @@ class _SecondClassPageState extends State<SecondClassPage>
       appBar: AppBar(
         title: const Text('第二课堂'),
         actions: <Widget>[
+          ListenableBuilder(
+            listenable: widget.controller,
+            builder: (BuildContext context, _) {
+              final bool checking = widget.controller.checkingBroadcast;
+              return IconButton(
+                tooltip: '可报名活动播报',
+                onPressed: checking
+                    ? null
+                    : () => unawaited(_triggerManualBroadcast()),
+                icon: checking
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.campaign_outlined),
+              );
+            },
+          ),
           IconButton(
             tooltip: '刷新当前页',
             onPressed: () {
