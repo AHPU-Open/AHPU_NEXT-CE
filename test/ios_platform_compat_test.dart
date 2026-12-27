@@ -115,15 +115,11 @@ void main() {
   });
 
   group('iOS widget presentation', () {
-    testWidgets('showAppUpdateSheet renders SideInstaller & SideStore actions on iOS', (
-      WidgetTester tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() {
-        debugDefaultTargetPlatformOverride = null;
-      });
-
-      const AppReleaseInfo rel = AppReleaseInfo(
+    testWidgets(
+      'showAppUpdateSheet renders SideInstaller & SideStore actions on iOS',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (WidgetTester tester) async {
+        const AppReleaseInfo rel = AppReleaseInfo(
         tag: 'v0.3.0',
         name: 'AHPU Next v0.3.0',
         body: '首次推出 iOS 测试版',
@@ -166,15 +162,11 @@ void main() {
       expect(find.text('国内加速下载并安装'), findsNothing);
     });
 
-    testWidgets('TimetableSettingsPage hides Android widgets/live updates on iOS', (
-      WidgetTester tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() {
-        debugDefaultTargetPlatformOverride = null;
-      });
-
-      final TimetableController ctrl = TimetableController();
+    testWidgets(
+      'TimetableSettingsPage hides Android widgets/live updates on iOS',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (WidgetTester tester) async {
+        final TimetableController ctrl = TimetableController();
       await tester.pumpWidget(
         MaterialApp(
           theme: PrismTheme.build(brightness: Brightness.light),
