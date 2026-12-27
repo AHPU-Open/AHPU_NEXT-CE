@@ -45,18 +45,16 @@ jobs:
             git push --force origin "$SYNC_BRANCH"
             EXISTING=$(gh pr list --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // ""')
             if [ -z "$EXISTING" ]; then
+              BODY="自动拉取上游本体 [goesblank/AHPU_NEXT](https://github.com/goesblank/AHPU_NEXT) 最新 main 提交（共 ${BEHIND} 笔），已自动无冲突合入。
+
+### 合并前检查
+- [ ] 等待 CI（verify + Android/iOS CE 构建）全绿通过
+- [ ] 确认未破坏社区版专属特性与同机共存配置（APP_EDITION=ce / .ce）"
               gh pr create \
                 --base main \
                 --head "$SYNC_BRANCH" \
                 --title "chore(sync): 同步上游本体 goesblank/AHPU_NEXT 最新提交（${BEHIND} 笔）" \
-                --body "$(cat <<'EOF'
-自动拉取上游本体 [`goesblank/AHPU_NEXT`](https://github.com/goesblank/AHPU_NEXT) 的最新 `main` 提交（共 **${BEHIND}** 笔），已自动无冲突合入。
-
-### 合并前检查
-- [ ] 等待 `CI`（`verify` + Android/iOS CE 构建）全绿通过
-- [ ] 确认未破坏社区版专属特性与同机共存配置（`APP_EDITION=ce` / `.ce`）
-EOF
-)"
+                --body "$BODY"
             else
               echo "Updated existing sync PR #$EXISTING"
             fi
