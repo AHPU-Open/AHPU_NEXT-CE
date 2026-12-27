@@ -192,6 +192,7 @@ jobs:
 
   build-ios-unsigned:
     needs: verify
+    if: ${{ vars.ENABLE_IOS_CI == 'true' }}
     runs-on: macos-15
     env:
       APP_EDITION: ${{ vars.APP_EDITION || 'official' }}
