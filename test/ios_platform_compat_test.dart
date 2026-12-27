@@ -5,7 +5,6 @@ import 'package:ahpu_next/core/update/app_update_service.dart';
 import 'package:ahpu_next/features/services/campus_webview_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_settings_page.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_flutter/webview_flutter.dart';
