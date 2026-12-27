@@ -24,6 +24,7 @@ class SecondClassController extends ChangeNotifier {
   SecondClassController({
     AhpuAuthEngine? auth,
     HotCache? cache,
+    @visibleForTesting this.broadcastFetcher,
   }) : _auth = auth ?? AhpuAuthEngine.instance,
        _cache = cache ?? HotCache.instance;
 
@@ -35,6 +36,8 @@ class SecondClassController extends ChangeNotifier {
 
   final AhpuAuthEngine _auth;
   final HotCache _cache;
+  @visibleForTesting
+  final Future<List<SecondClassActivity>> Function()? broadcastFetcher;
 
   SecondClassOverview? _overview;
   List<SecondClassActivity> _squareActivities = <SecondClassActivity>[];
@@ -43,6 +46,12 @@ class SecondClassController extends ChangeNotifier {
   List<SecondClassApproval> _approvals = <SecondClassApproval>[];
   List<SecondClassSchedulePin> _pinnedEvents = <SecondClassSchedulePin>[];
   SecondClassWarningConfig _warningConfig = const SecondClassWarningConfig();
+  SecondClassBroadcastSettings _broadcastSettings =
+      const SecondClassBroadcastSettings();
+  SecondClassBroadcastState _broadcastState = const SecondClassBroadcastState();
+  List<SecondClassActivity> _latestBroadcastActivities =
+      <SecondClassActivity>[];
+  bool _checkingBroadcast = false;
   bool _syncToTimetable = false;
   bool _loadingOverview = false;
   bool _loadingSquare = false;
@@ -78,6 +87,12 @@ class SecondClassController extends ChangeNotifier {
   List<SecondClassSchedulePin> get pinnedEvents =>
       List<SecondClassSchedulePin>.unmodifiable(_pinnedEvents);
   SecondClassWarningConfig get warningConfig => _warningConfig;
+  SecondClassBroadcastSettings get broadcastSettings => _broadcastSettings;
+  SecondClassBroadcastState get broadcastState => _broadcastState;
+  bool get isBroadcastMutedToday => _broadcastState.isMutedAt();
+  List<SecondClassActivity> get latestBroadcastActivities =>
+      List<SecondClassActivity>.unmodifiable(_latestBroadcastActivities);
+  bool get checkingBroadcast => _checkingBroadcast;
   bool get syncToTimetable => _syncToTimetable;
   bool get loadingOverview => _loadingOverview;
   bool get loadingSquare => _loadingSquare;
@@ -132,6 +147,237 @@ class SecondClassController extends ChangeNotifier {
           if (p is Map)
             SecondClassSchedulePin.fromJson(Map<String, dynamic>.from(p)),
       ];
+    }
+
+    final Object? rawBroadcastCfg = _cache.getSync<Object>(
+      'second_class',
+      'broadcast_settings',
+    );
+    if (rawBroadcastCfg is Map) {
+      try {
+        _broadcastSettings = SecondClassBroadcastSettings.fromJson(
+          Map<String, dynamic>.from(rawBroadcastCfg),
+        );
+      } catch (_) {}
+    }
+
+    final Object? rawBroadcastState = _cache.getSync<Object>(
+      'second_class',
+      'broadcast_state',
+    );
+    if (rawBroadcastState is Map) {
+      try {
+        _broadcastState = SecondClassBroadcastState.fromJson(
+          Map<String, dynamic>.from(rawBroadcastState),
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// 更新二课最新可报名活动主动弹窗播报配置。
+  Future<void> updateBroadcastSettings(
+    SecondClassBroadcastSettings next,
+  ) async {
+    _broadcastSettings = next;
+    if (next.enabled && _broadcastState.isMutedAt()) {
+      _broadcastState = _broadcastState.copyWith(clearMutedUntil: true);
+      await _cache.put(
+        'second_class',
+        'broadcast_state',
+        _broadcastState.toJson(),
+      );
+    }
+    notifyListeners();
+    await _cache.put('second_class', 'broadcast_settings', next.toJson());
+  }
+
+  /// 记录已向用户播报过的活动 ID（按当前学号隔离并保留最近 200 条防膨胀）。
+  Future<void> markBroadcastSeen(Iterable<String> activityIds) async {
+    final String sid = _auth.credential.value?.studentId.trim() ?? '';
+    final List<String> baseSeen = _broadcastState.studentId == sid
+        ? _broadcastState.seenActivityIds
+        : const <String>[];
+    final List<String> merged = <String>[...baseSeen];
+    final Set<String> seenSet = baseSeen.toSet();
+    bool added = _broadcastState.studentId != sid;
+    for (final String rawId in activityIds) {
+      final String id = rawId.trim();
+      if (id.isEmpty) continue;
+      if (seenSet.add(id)) {
+        merged.add(id);
+        added = true;
+      }
+    }
+    if (!added) return;
+    final List<String> bounded =
+        merged.length > SecondClassBroadcastState.maxSeenHistory
+        ? merged.sublist(
+            merged.length - SecondClassBroadcastState.maxSeenHistory,
+          )
+        : merged;
+    _broadcastState = _broadcastState.copyWith(
+      studentId: sid,
+      seenActivityIds: List<String>.unmodifiable(bounded),
+    );
+    notifyListeners();
+    await _cache.put(
+      'second_class',
+      'broadcast_state',
+      _broadcastState.toJson(),
+    );
+  }
+
+  /// 点击「今日不再提示」后静默至本地次日零点。
+  Future<void> muteBroadcastForToday([DateTime? now]) async {
+    final DateTime clock = now ?? DateTime.now();
+    final DateTime tomorrowStart = DateTime(
+      clock.year,
+      clock.month,
+      clock.day + 1,
+    );
+    final String sid = _auth.credential.value?.studentId.trim() ?? '';
+    _broadcastState = _broadcastState.copyWith(
+      studentId: sid.isNotEmpty ? sid : _broadcastState.studentId,
+      mutedUntil: tomorrowStart,
+    );
+    notifyListeners();
+    await _cache.put(
+      'second_class',
+      'broadcast_state',
+      _broadcastState.toJson(),
+    );
+  }
+
+  /// 解除「今日不再提示」静音状态。
+  Future<void> clearBroadcastMute() async {
+    if (_broadcastState.mutedUntil == null) return;
+    _broadcastState = _broadcastState.copyWith(clearMutedUntil: true);
+    notifyListeners();
+    await _cache.put(
+      'second_class',
+      'broadcast_state',
+      _broadcastState.toJson(),
+    );
+  }
+
+  /// 纯函数筛选待播报的最新即时可报名活动（去重、按开始/报名时间倒序并截断）。
+  @visibleForTesting
+  static List<SecondClassActivity> selectBroadcastActivities(
+    List<SecondClassActivity> raw, {
+    required Set<String> seenIds,
+    DateTime? now,
+    int maxItems = 8,
+    bool includeSeen = false,
+  }) {
+    final DateTime clock = now ?? DateTime.now();
+    final Map<String, SecondClassActivity> byId =
+        <String, SecondClassActivity>{};
+    for (final SecondClassActivity act in raw) {
+      if (act.id.isEmpty) continue;
+      if (!act.isEnrollableNowAt(clock)) continue;
+      if (!includeSeen && seenIds.contains(act.id)) continue;
+      final SecondClassActivity? prev = byId[act.id];
+      byId[act.id] = prev == null ? act : _mergeActivity(prev, act);
+    }
+    final List<SecondClassActivity> sorted = sortActivitiesByNewest(
+      byId.values.toList(growable: false),
+    );
+    if (maxItems <= 0 || sorted.length <= maxItems) return sorted;
+    return sorted.sublist(0, maxItems);
+  }
+
+  /// 静默检测最新可报名二课活动供应用内主动弹窗播报。
+  ///
+  /// - `force = false`（自动触发）：遵守总开关、今日静音、冷却周期与按学号隔离的已读去重；
+  /// - `force = true`（用户手动预览）：跳过冷却/静音与已读过滤，直接拉取最新即时可报名活动；
+  /// - 网络异常静默降级返回空列表，且不消耗冷却周期。
+  Future<List<SecondClassActivity>> checkNewEligibleActivitiesForBroadcast({
+    bool force = false,
+    DateTime? now,
+    int maxItems = 8,
+  }) async {
+    if (_checkingBroadcast) return const <SecondClassActivity>[];
+    final PortalCredential? cred = _auth.credential.value;
+    if (cred == null) return const <SecondClassActivity>[];
+
+    final DateTime clock = now ?? DateTime.now();
+    final String sid = cred.studentId.trim();
+    if (_broadcastState.studentId != sid) {
+      _broadcastState = SecondClassBroadcastState(studentId: sid);
+      await _cache.put(
+        'second_class',
+        'broadcast_state',
+        _broadcastState.toJson(),
+      );
+    }
+
+    if (!force) {
+      if (!_broadcastSettings.enabled) return const <SecondClassActivity>[];
+      if (_broadcastState.isMutedAt(clock)) {
+        return const <SecondClassActivity>[];
+      }
+      final Duration cooldown = Duration(
+        minutes: _broadcastSettings.effectiveCooldownMinutes,
+      );
+      if (_broadcastState.isInCooldownAt(cooldown, clock)) {
+        return const <SecondClassActivity>[];
+      }
+    }
+
+    _checkingBroadcast = true;
+    notifyListeners();
+    try {
+      final Future<List<SecondClassActivity>> Function()? fetcher =
+          broadcastFetcher;
+      final List<SecondClassActivity> fetched = fetcher != null
+          ? await fetcher()
+          : await _fetchEligibleActivities(
+              maxEnrollingPages: 2,
+              minFallbackCount: 6,
+              now: clock,
+            );
+
+      _broadcastState = _broadcastState.copyWith(
+        studentId: sid,
+        lastCheckedAt: clock,
+      );
+      await _cache.put(
+        'second_class',
+        'broadcast_state',
+        _broadcastState.toJson(),
+      );
+
+      final List<SecondClassActivity> selected = selectBroadcastActivities(
+        fetched,
+        seenIds: _broadcastState.seenActivityIds.toSet(),
+        now: clock,
+        maxItems: maxItems,
+        includeSeen: force,
+      );
+      if (selected.isNotEmpty) {
+        _latestBroadcastActivities = selected;
+      } else if (force) {
+        _latestBroadcastActivities = const <SecondClassActivity>[];
+      }
+      _log.info(
+        'broadcast.checked',
+        fields: <String, Object?>{
+          'force': force,
+          'fetched': fetched.length,
+          'selected': selected.length,
+        },
+      );
+      return selected;
+    } catch (error, stackTrace) {
+      _log.warning(
+        'broadcast.check_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return const <SecondClassActivity>[];
+    } finally {
+      _checkingBroadcast = false;
+      notifyListeners();
     }
   }
 
@@ -493,9 +739,19 @@ class SecondClassController extends ChangeNotifier {
           return a;
         })
         .toList(growable: false);
+    final List<SecondClassActivity> nextBroadcast = _latestBroadcastActivities
+        .map((SecondClassActivity a) {
+          if (a.id == updated.id) {
+            changed = true;
+            return updated;
+          }
+          return a;
+        })
+        .toList(growable: false);
     if (changed) {
       _squareActivities = nextSquare;
       _myActivities = nextMine;
+      _latestBroadcastActivities = nextBroadcast;
       notifyListeners();
     }
   }
@@ -707,49 +963,10 @@ class SecondClassController extends ChangeNotifier {
     }
 
     if (channel == SecondClassChannel.eligible) {
-      // 学校服务端 ActivityForStu?type=3 恒返回空数组，改为拉取「正在报名(type=2)」
-      // 多页结果并按服务端为当前账号计算的 show=1 资格标志与名额状态精确筛选。
-      final String edt = _formatEdt(DateTime.now());
-      final List<SecondClassActivity> eligible = <SecondClassActivity>[];
-      final Set<String> seen = <String>{};
-      for (int pIdx = 0; pIdx < 4; pIdx++) {
-        final Object? pageRaw = await _send(
-          path: '/wxController/ActivityForStu',
-          method: 'GET',
-          query: <String, String>{
-            'pageIndex': '$pIdx',
-            'type': SecondClassChannel.enrolling.typeCode,
-            'hdxs': '20',
-            'edt': edt,
-          },
-          userIdParam: 'userId',
-        );
-        final List<SecondClassActivity> batch = parseActivityList(pageRaw);
-        for (final SecondClassActivity a in batch) {
-          if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt()) {
-            eligible.add(a);
-          }
-        }
-        if (batch.length < 20 || eligible.length >= 20) break;
-      }
-      if (eligible.length < 6) {
-        final Object? latestRaw = await _send(
-          path: '/wxController/ActivityForStu',
-          method: 'GET',
-          query: const <String, String>{
-            'pageIndex': '0',
-            'type': '0',
-            'hdxs': '20',
-            'edt': '',
-          },
-          userIdParam: 'userId',
-        );
-        for (final SecondClassActivity a in parseActivityList(latestRaw)) {
-          if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt()) {
-            eligible.add(a);
-          }
-        }
-      }
+      final List<SecondClassActivity> eligible = await _fetchEligibleActivities(
+        maxEnrollingPages: 4,
+        minFallbackCount: 6,
+      );
       return (items: eligible, hasMore: false, nextPage: 1);
     }
 
@@ -764,6 +981,59 @@ class SecondClassController extends ChangeNotifier {
       hasMore: list.length >= 10,
       nextPage: pageIndex + 1,
     );
+  }
+
+  /// 拉取符合当前账号资格且未满员/未截止的可报名活动（供广场「可报名」与主动播报复用）。
+  Future<List<SecondClassActivity>> _fetchEligibleActivities({
+    int maxEnrollingPages = 4,
+    int minFallbackCount = 6,
+    DateTime? now,
+  }) async {
+    final DateTime clock = now ?? DateTime.now();
+    // 学校服务端 ActivityForStu?type=3 恒返回空数组，改为拉取「正在报名(type=2)」
+    // 多页结果并按服务端为当前账号计算的 show=1 资格标志与名额状态精确筛选。
+    final String edt = _formatEdt(clock);
+    final List<SecondClassActivity> eligible = <SecondClassActivity>[];
+    final Set<String> seen = <String>{};
+    for (int pIdx = 0; pIdx < maxEnrollingPages; pIdx++) {
+      final Object? pageRaw = await _send(
+        path: '/wxController/ActivityForStu',
+        method: 'GET',
+        query: <String, String>{
+          'pageIndex': '$pIdx',
+          'type': SecondClassChannel.enrolling.typeCode,
+          'hdxs': '20',
+          'edt': edt,
+        },
+        userIdParam: 'userId',
+      );
+      final List<SecondClassActivity> batch = parseActivityList(pageRaw);
+      for (final SecondClassActivity a in batch) {
+        if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt(clock)) {
+          eligible.add(a);
+        }
+      }
+      if (batch.length < 20 || eligible.length >= 20) break;
+    }
+    if (eligible.length < minFallbackCount) {
+      final Object? latestRaw = await _send(
+        path: '/wxController/ActivityForStu',
+        method: 'GET',
+        query: const <String, String>{
+          'pageIndex': '0',
+          'type': '0',
+          'hdxs': '20',
+          'edt': '',
+        },
+        userIdParam: 'userId',
+      );
+      for (final SecondClassActivity a in parseActivityList(latestRaw)) {
+        if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt(clock)) {
+          eligible.add(a);
+        }
+      }
+    }
+    return eligible;
   }
 
   /// 连续拉取服务端 `searchAcByName` 多页（防止第 1 页全是 2024/2025 旧活动遮蔽 2026 新活动）。
