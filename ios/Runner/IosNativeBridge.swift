@@ -1,5 +1,4 @@
 import CFNetwork
-import Darwin
 import Flutter
 import UIKit
 import UserNotifications
@@ -50,11 +49,11 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       let host = (url.host ?? "").lowercased()
       switch host {
       case "electricity":
-        handleIncomingRoute("/electricity")
+        handleIncomingRoute("/apps/electricity")
       case "exam", "exams":
-        handleIncomingRoute("/timetable")
+        handleIncomingRoute("/apps/exams")
       default:
-        handleIncomingRoute("/timetable")
+        handleIncomingRoute("/apps/timetable")
       }
       return true
     }
@@ -127,7 +126,7 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
-    let route = (response.notification.request.content.userInfo["route"] as? String) ?? "/timetable"
+    let route = (response.notification.request.content.userInfo["route"] as? String) ?? "/apps/timetable"
     handleIncomingRoute(route)
     completionHandler()
   }
@@ -151,6 +150,13 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
     case "getWebViewCookies":
       let urlStr = (args?["url"] as? String) ?? ""
       getWebViewCookies(urlString: urlStr, result: result)
+
+    case "setWebViewCookies":
+      let rawCookies = (args?["cookies"] as? [[String: Any]]) ?? []
+      setWebViewCookies(rawCookies: rawCookies, result: result)
+
+    case "clearWebViewCookies":
+      clearWebViewCookies(result: result)
 
     case "flushWebViewCookies":
       result(true)
@@ -282,9 +288,12 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
         }
 
         collect(wkCookies)
-        if let sharedCookies = HTTPCookieStorage.shared.cookies(for: url) {
-          for cookie in sharedCookies where valueMap[cookie.name] == nil {
+        if let allShared = HTTPCookieStorage.shared.cookies {
+          for cookie in allShared where valueMap[cookie.name] == nil {
             if let exp = cookie.expiresDate, exp <= now { continue }
+            if cookie.isSecure && !isHttps { continue }
+            if !Self.cookieDomainMatches(cookieDomain: cookie.domain, requestHost: host) { continue }
+            if !Self.cookiePathMatches(cookiePath: cookie.path, requestPath: reqPath) { continue }
             orderedNames.append(cookie.name)
             valueMap[cookie.name] = cookie.value
           }
@@ -297,6 +306,86 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
           }
           .joined(separator: "; ")
         result(header)
+      }
+    }
+  }
+
+  /// 通过原生 WKHTTPCookieStore 与 HTTPCookieStorage 批量写入完整 HTTPCookie（支持 Secure/Domain/Path/Expires）。
+  private func setWebViewCookies(rawCookies: [[String: Any]], result: @escaping FlutterResult) {
+    if rawCookies.isEmpty {
+      result(true)
+      return
+    }
+    var built: [HTTPCookie] = []
+    for item in rawCookies {
+      guard let name = item["name"] as? String, !name.isEmpty,
+            let value = item["value"] as? String,
+            let rawDomain = item["domain"] as? String, !rawDomain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        continue
+      }
+      let domain = rawDomain.trimmingCharacters(in: .whitespacesAndNewlines)
+      let rawPath = (item["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let path = (rawPath == nil || rawPath!.isEmpty) ? "/" : rawPath!
+      let secure = (item["secure"] as? Bool) ?? false
+
+      var props: [HTTPCookiePropertyKey: Any] = [
+        .name: name,
+        .value: value,
+        .domain: domain,
+        .path: path,
+      ]
+      if secure {
+        props[.secure] = "TRUE"
+      }
+      if let expMs = (item["expiresEpochMs"] as? NSNumber)?.doubleValue, expMs > 0 {
+        props[.expires] = Date(timeIntervalSince1970: expMs / 1000.0)
+      }
+      if let cookie = HTTPCookie(properties: props) {
+        built.append(cookie)
+      }
+    }
+
+    if built.isEmpty {
+      result(true)
+      return
+    }
+
+    DispatchQueue.main.async {
+      let wkStore = WKWebsiteDataStore.default().httpCookieStore
+      let group = DispatchGroup()
+      for cookie in built {
+        HTTPCookieStorage.shared.setCookie(cookie)
+        group.enter()
+        wkStore.setCookie(cookie) {
+          group.leave()
+        }
+      }
+      group.notify(queue: .main) {
+        result(true)
+      }
+    }
+  }
+
+  /// 完整清空 WKHTTPCookieStore 与 HTTPCookieStorage.shared，防止切换账号残留旧 CAS 票据。
+  private func clearWebViewCookies(result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      if let shared = HTTPCookieStorage.shared.cookies {
+        for c in shared {
+          HTTPCookieStorage.shared.deleteCookie(c)
+        }
+      }
+      let wkStore = WKWebsiteDataStore.default().httpCookieStore
+      wkStore.getAllCookies { cookies in
+        let group = DispatchGroup()
+        for cookie in cookies {
+          group.enter()
+          wkStore.delete(cookie) {
+            group.leave()
+          }
+        }
+        group.notify(queue: .main) {
+          result(true)
+        }
       }
     }
   }
@@ -371,21 +460,21 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
   }
 
   private func hasActiveTunnelInterface() -> Bool {
-    var ifaddr: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return false }
-    defer { freeifaddrs(ifaddr) }
-
-    var ptr: UnsafeMutablePointer<ifaddrs>? = first
-    while let current = ptr {
-      let flags = Int32(current.pointee.ifa_flags)
-      let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
-      if isUp, let namePtr = current.pointee.ifa_name {
-        let name = String(cString: namePtr)
-        if name.hasPrefix("utun") || name.hasPrefix("ppp") || name.hasPrefix("ipsec") {
-          return true
-        }
+    // 读取 CFNetworkCopySystemProxySettings()["__SCOPED__"] 区分真实活跃 VPN 隧道与系统常驻 utun0/1/2
+    // （避免 iCloud 私密中继 / Wi-Fi 通话 / 接力导致无 VPN 时恒报 hasVpn = true）。
+    guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
+          let scoped = settings["__SCOPED__"] as? [String: Any] else {
+      return false
+    }
+    for key in scoped.keys {
+      let lower = key.lowercased()
+      if lower.contains("tap")
+          || lower.contains("tun")
+          || lower.contains("ppp")
+          || lower.contains("ipsec")
+          || lower.contains("utun") {
+        return true
       }
-      ptr = current.pointee.ifa_next
     }
     return false
   }
@@ -596,7 +685,7 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
         content.title = alarm.title
         content.body = alarm.body
         content.sound = .default
-        content.userInfo = ["route": "/timetable"]
+        content.userInfo = ["route": "/apps/timetable"]
 
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
         let req = UNNotificationRequest(

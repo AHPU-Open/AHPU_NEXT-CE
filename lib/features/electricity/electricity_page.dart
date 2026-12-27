@@ -11,6 +11,7 @@ import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/native/native_bridge.dart';
+import '../../core/native/platform_helpers.dart';
 import 'electricity_controller.dart';
 import 'electricity_models.dart';
 
@@ -1001,9 +1002,11 @@ class _ElectricityAuthWebViewState extends State<_ElectricityAuthWebView> {
     if (_syncing) return;
     setState(() => _syncing = true);
     try {
-      // 优先通过原生 Android CookieManager 读取包含 HttpOnly JSESSIONID 的完整 Cookie
-      String cookie = await NativeBridge.instance.getWebViewCookies(
+      // 优先通过原生通道读取包含 HttpOnly JSESSIONID 的完整 Cookie；
+      // 在 iOS WKWebView 跨进程同步存在 150-400ms 延迟时自动按退避间隔重试。
+      String cookie = await readWebViewCookiesWithRetry(
         ElectricityController.checkEleUri.toString(),
+        isSatisfied: (String c) => c.toUpperCase().contains('JSESSIONID='),
       );
       if (!cookie.toUpperCase().contains('JSESSIONID=')) {
         final Object jsCookieObj = await _web.runJavaScriptReturningResult(

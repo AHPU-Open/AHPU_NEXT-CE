@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/design/prism.dart';
 import '../../core/native/native_bridge.dart';
+import '../../core/native/platform_helpers.dart';
 import 'skin_diy_page.dart';
 
 /// 外观、全覆盖主题皮肤中心、DIY 换肤工坊、纯黑 OLED、自定义种子色与 8 款应用图标原地切换设置页。
@@ -400,12 +401,14 @@ class _AppearancePageState extends State<AppearancePage> {
   }
 
   Future<void> _exportExternalSkin(PrismSkinManifest skin) async {
+    final Rect shareOrigin = resolveSharePositionOrigin(context);
     try {
       final File file = await _store.exportSkinArchive(skin.id);
       await SharePlus.instance.share(
         ShareParams(
           files: <XFile>[XFile(file.path)],
           subject: 'AHPU Next 主题皮肤包：${skin.name}',
+          sharePositionOrigin: shareOrigin,
         ),
       );
     } on PrismSkinException catch (e) {

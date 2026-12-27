@@ -13,6 +13,7 @@ import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/native/native_bridge.dart';
+import '../../core/native/platform_helpers.dart';
 import '../../core/net/http_pool.dart';
 import '../../core/net/webview_back_stack.dart';
 import '../../core/net/webvpn_codec.dart';
@@ -39,24 +40,14 @@ class CampusWebViewPage extends StatefulWidget {
   });
 
   /// 标准 Android 移动端 Chrome UA（不含 `; wv)`，防止外部站点误判为桌面或拉起 App Scheme）。
-  static const String defaultMobileUserAgent =
-      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  static const String defaultMobileUserAgent = kCampusAndroidMobileUserAgent;
 
   /// 标准 iOS 移动端 Safari UA。
-  static const String defaultIosMobileUserAgent =
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) '
-      'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 '
-      'Mobile/15E148 Safari/604.1';
+  static const String defaultIosMobileUserAgent = kCampusIosMobileUserAgent;
 
   /// 按目标平台返回最匹配的移动端 WebView User-Agent。
-  static String resolveMobileUserAgent({TargetPlatform? platform}) {
-    final TargetPlatform effective = platform ?? defaultTargetPlatform;
-    if (effective == TargetPlatform.iOS) {
-      return defaultIosMobileUserAgent;
-    }
-    return defaultMobileUserAgent;
-  }
+  static String resolveMobileUserAgent({TargetPlatform? platform}) =>
+      resolveCampusMobileUserAgent(platform: platform);
 
   final String title;
   final String? directUrl;

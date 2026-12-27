@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/design/prism.dart';
 import '../../core/native/native_bridge.dart';
+import '../../core/native/platform_helpers.dart';
 
 /// 弹出 `.ahputheme` 皮肤包安装预览弹窗（展示封面、作者、槽位清单与安全校验结果）。
 Future<PrismSkinManifest?> showSkinImportPreviewSheet(
@@ -1021,11 +1022,13 @@ class _SkinDiyPageState extends State<SkinDiyPage> {
       widget.themeController.applySkinPack(saved);
       if (!mounted) return;
       if (exportAfter) {
+        final Rect shareOrigin = resolveSharePositionOrigin(context);
         final File out = await _store.exportSkinArchive(saved.id);
         await SharePlus.instance.share(
           ShareParams(
             files: <XFile>[XFile(out.path)],
             subject: 'AHPU Next 皮肤包：${saved.name}',
+            sharePositionOrigin: shareOrigin,
           ),
         );
       }

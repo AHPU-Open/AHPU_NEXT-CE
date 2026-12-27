@@ -123,19 +123,34 @@ struct AhpuLiveActivityWidget: Widget {
   @ViewBuilder
   private func trailingBadge(state: AhpuLiveAttributes.ContentState, compact: Bool) -> some View {
     let accent = Color(argb: state.accentArgb)
-    if state.targetEpochMs > 0 {
-      let targetDate = Date(timeIntervalSince1970: TimeInterval(state.targetEpochMs) / 1000.0)
-      Text(targetDate, style: .timer)
-        .font(.system(size: compact ? 12 : 16, weight: .bold, design: .rounded))
-        .monospacedDigit()
-        .foregroundColor(accent)
-        .multilineTextAlignment(.trailing)
-        .frame(maxWidth: compact ? 52 : 76, alignment: .trailing)
-    } else {
+    if state.kind == "low_electricity" || state.targetEpochMs <= 0 {
       Text(state.badgeText)
         .font(.system(size: compact ? 11 : 13, weight: .bold))
         .foregroundColor(accent)
         .lineLimit(1)
+    } else if compact && state.chipDisplayMode == "roomTime" && !state.shortRoomTime.isEmpty {
+      Text(state.shortRoomTime)
+        .font(.system(size: 11, weight: .bold, design: .rounded))
+        .foregroundColor(accent)
+        .lineLimit(1)
+        .frame(maxWidth: 56, alignment: .trailing)
+    } else {
+      let targetDate = Date(timeIntervalSince1970: TimeInterval(state.targetEpochMs) / 1000.0)
+      let minutesAway = targetDate.timeIntervalSinceNow / 60.0
+      if compact && state.chipDisplayMode == "smart" && minutesAway > 60 && !state.shortRoomTime.isEmpty {
+        Text(state.shortRoomTime)
+          .font(.system(size: 11, weight: .bold, design: .rounded))
+          .foregroundColor(accent)
+          .lineLimit(1)
+          .frame(maxWidth: 56, alignment: .trailing)
+      } else {
+        Text(targetDate, style: .timer)
+          .font(.system(size: compact ? 12 : 16, weight: .bold, design: .rounded))
+          .monospacedDigit()
+          .foregroundColor(accent)
+          .multilineTextAlignment(.trailing)
+          .frame(maxWidth: compact ? 52 : 76, alignment: .trailing)
+      }
     }
   }
 

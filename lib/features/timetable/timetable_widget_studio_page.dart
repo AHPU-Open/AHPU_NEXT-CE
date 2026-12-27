@@ -442,7 +442,9 @@ class _TimetableWidgetSettingsPageState
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      '4×6 本周总览样式',
+                      Theme.of(context).platform == TargetPlatform.iOS
+                          ? '本周总览小组件样式（iPhone 4×4 / iPad 8×4）'
+                          : '4×6 本周总览样式',
                       style: PrismTypography.caption1.copyWith(
                         color: p.textSecondary,
                         fontWeight: FontWeight.w600,

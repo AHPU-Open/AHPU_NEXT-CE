@@ -10,6 +10,7 @@ import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/native/native_bridge.dart';
+import '../../core/native/platform_helpers.dart';
 import '../../core/net/http_pool.dart';
 import '../../core/net/webview_back_stack.dart';
 import '../../core/net/webvpn_codec.dart';
@@ -21,10 +22,6 @@ import '../../core/net/webvpn_codec.dart';
 /// 则展示清晰的校园网接入引导并支持手动切换直连/WebVPN 重试。
 class PeTestPage extends StatefulWidget {
   const PeTestPage({super.key});
-
-  static const String _mobileUa =
-      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
   /// 按通道模式生成实际加载地址。
   static Uri resolveEntryUri({required bool useWebVpn}) {
@@ -191,7 +188,7 @@ class _PeTestPageState extends State<PeTestPage> {
       late final WebViewController ctrl;
       ctrl = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setUserAgent(PeTestPage._mobileUa)
+        ..setUserAgent(resolveCampusMobileUserAgent())
         ..setNavigationDelegate(
           NavigationDelegate(
             onProgress: (int p) {

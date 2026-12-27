@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/native/platform_helpers.dart';
 import '../../features/academic/academic_controller.dart';
 import '../../features/academic/academic_models.dart';
 import '../../features/electricity/electricity_controller.dart';
@@ -780,11 +781,15 @@ class _SemesterReportPageState extends State<SemesterReportPage> {
       );
       await outFile.writeAsBytes(pngBytes, flush: true);
 
+      final Rect shareOrigin = mounted
+          ? resolveSharePositionOrigin(context)
+          : const Rect.fromLTWH(0, 0, 1, 1);
       await SharePlus.instance.share(
         ShareParams(
           files: <XFile>[XFile(outFile.path, mimeType: 'image/png')],
           subject: 'AHPU Next ${data.termCode} 学期学业与生活报告',
           text: '我的安徽工程大学 ${data.termCode} 学期报告已生成',
+          sharePositionOrigin: shareOrigin,
         ),
       );
       _log.info(

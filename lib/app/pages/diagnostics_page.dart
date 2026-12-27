@@ -11,6 +11,7 @@ import '../../core/auth/ahpu_auth_engine.dart';
 import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/native/platform_helpers.dart';
 import '../../core/net/campus_net.dart';
 import '../../core/storage/hot_cache.dart';
 
@@ -48,10 +49,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 
   Future<void> _exportLogFile() async {
     if (_exporting) return;
-    final RenderBox? box = context.findRenderObject() as RenderBox?;
-    final Rect? origin = box == null
-        ? null
-        : box.localToGlobal(Offset.zero) & box.size;
+    final Rect origin = resolveSharePositionOrigin(context);
     setState(() => _exporting = true);
     try {
       final Map<String, Object?> meta = await _collectExportMeta();

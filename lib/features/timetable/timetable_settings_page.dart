@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/design/prism.dart';
 import '../../core/native/native_bridge.dart';
+import '../../core/native/platform_helpers.dart';
 import 'timetable_controller.dart';
 import 'timetable_live_update_page.dart';
 import 'timetable_models.dart';
@@ -830,6 +831,7 @@ class TimetableManagementPage extends StatelessWidget {
   }
 
   Future<void> _exportIcs(BuildContext context) async {
+    final Rect shareOrigin = resolveSharePositionOrigin(context);
     try {
       final String ics = controller.buildIcsContent();
       final Directory dir = await getApplicationCacheDirectory();
@@ -841,6 +843,7 @@ class TimetableManagementPage extends StatelessWidget {
         ShareParams(
           files: <XFile>[XFile(file.path, mimeType: 'text/calendar')],
           subject: 'AHPU Next 学期课表 (.ics)',
+          sharePositionOrigin: shareOrigin,
         ),
       );
     } catch (e) {

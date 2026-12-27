@@ -89,6 +89,7 @@ jobs:
           python3 tools/check_theme_guards.py
           python3 tools/inject_ios_ats.py --self-test
           python3 tools/generate_altstore_source.py --self-test
+          python3 tools/verify_ios_widget_contract.py --self-test
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -212,6 +213,15 @@ jobs:
           ruby tools/patch_ios_xcodeproj.rb
           ruby tools/patch_ios_xcodeproj.rb --verify
 
+      - name: Verify iOS WidgetKit Swift <-> Dart JSON contract (real swiftc)
+        run: |
+          set -euo pipefail
+          AHPU_DUMP_WIDGET_FIXTURE_PATH="$RUNNER_TEMP/ahpu_widget_fixture.json" \
+            flutter test test/ios_platform_compat_test.dart --plain-name "widget sync payload contract"
+          python3 tools/verify_ios_widget_contract.py \
+            --fixture "$RUNNER_TEMP/ahpu_widget_fixture.json" \
+            --compile-swift
+
       - name: Inject iOS ATS cleartext exceptions (build-time only)
         run: python3 tools/inject_ios_ats.py --plist ios/Runner/Info.plist
 
@@ -247,6 +257,7 @@ jobs:
           assert info.get("NSSupportsLiveActivities") is True, "Missing NSSupportsLiveActivities in Runner Info.plist"
           assert "group.com.goesblank.ahpu-next" in (info.get("ALTAppGroups") or []), "Missing ALTAppGroups in Runner Info.plist"
           assert ats.get("NSAllowsLocalNetworking") is True, "Missing NSAllowsLocalNetworking"
+          assert ats.get("NSAllowsArbitraryLoadsInWebContent") is True, "Missing NSAllowsArbitraryLoadsInWebContent"
           assert len(domains) >= 5, f"Too few ATS exception domains: {len(domains)}"
 
           alt_check = app_dir / "app_icon_alt@3x.png"

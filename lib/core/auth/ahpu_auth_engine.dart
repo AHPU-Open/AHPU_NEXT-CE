@@ -94,6 +94,7 @@ class AhpuAuthEngine {
   static const String _credKey = 'auth.credential.v1';
   static const String _loginPath = '/authserver/login';
   static const String _checkCaptchaPath = '/authserver/checkNeedCaptcha.htl';
+  static const String _getCaptchaPath = '/authserver/getCaptcha.htl';
   static final String _authBase = 'https://${CampusHosts.authserver}';
 
   final HttpPool pool;
@@ -158,12 +159,97 @@ class AhpuAuthEngine {
     status.value = AuthStatus.unbound;
   }
 
+  /// 拉取金智 CAS 普通图形验证码字节（复用当前 authserver `SESSION`）。
+  ///
+  /// 若服务端开启滑块/动态验证或返回非图片数据（HTML/JSON），则返回 `null`，
+  /// 交由 UI 无缝回退至加固版 WebView 网页认证。
+  Future<Uint8List?> fetchCasCaptchaImage({String? serviceUrl}) async {
+    try {
+      final String targetLogin = buildCasLoginUrl(
+        _authBase,
+        serviceUrl ?? CampusServiceUrl.ehall,
+      );
+      final List<Cookie> existing = await pool.cookieJar.loadForRequest(
+        Uri.parse(targetLogin),
+      );
+      if (existing.isEmpty) {
+        await pool.sendCampus(
+          RequestOptions(
+            path: targetLogin,
+            method: 'GET',
+            headers: const <String, dynamic>{
+              'Accept': 'text/html,application/xhtml+xml',
+            },
+          ),
+          followRedirects: false,
+        );
+      }
+
+      final int ts = DateTime.now().millisecondsSinceEpoch;
+      final Response<dynamic> res = await pool.sendCampus(
+        RequestOptions(
+          path: '$_authBase$_getCaptchaPath?ts=$ts',
+          method: 'GET',
+          responseType: ResponseType.bytes,
+          headers: <String, dynamic>{
+            'Accept': 'image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8',
+            'Referer': targetLogin,
+          },
+        ),
+        followRedirects: false,
+      );
+      if (res.statusCode != 200) return null;
+      final Object? rawData = res.data;
+      final Uint8List? bytes = switch (rawData) {
+        final Uint8List u => u,
+        final List<int> l => Uint8List.fromList(l),
+        _ => null,
+      };
+      if (bytes == null || !isLikelyCaptchaImageBytes(bytes)) {
+        return null;
+      }
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 校验字节头是否为常见图形验证码图片格式（PNG / JPEG / GIF / BMP / WEBP）。
+  static bool isLikelyCaptchaImageBytes(Uint8List bytes) {
+    if (bytes.length < 32) return false;
+    final bool isPng =
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47;
+    final bool isJpeg = bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+    final bool isGif = bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46;
+    final bool isBmp = bytes[0] == 0x42 && bytes[1] == 0x4D;
+    final bool isWebp =
+        bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50;
+    return isPng || isJpeg || isGif || isBmp || isWebp;
+  }
+
   /// 绑定统一身份认证账号并立即执行一次真实 CAS 验活（验证失败不落盘）。
+  ///
+  /// 当传入 [captchaCode]（来自原生图形验证码弹窗）或 [preserveExistingCookies]
+  /// （如导入附带 `CASTGC` 的 `ahpukey2:` 密钥）时，保留既有 authserver 会话，
+  /// 避免清空验证码对应的 `SESSION` 或预注入的免风控 `CASTGC`。
   Future<void> bindCredentials({
     required String studentId,
     required String password,
     String? displayName,
     bool verifyOnline = true,
+    String? captchaCode,
+    bool preserveExistingCookies = false,
   }) async {
     final String sid = studentId.trim();
     if (sid.isEmpty || password.isEmpty) {
@@ -183,8 +269,15 @@ class AhpuAuthEngine {
 
     try {
       if (verifyOnline) {
-        await pool.clearAllCookies();
-        await _casAcquireLanding(CampusServiceUrl.ehall, next);
+        final String cleanCaptcha = (captchaCode ?? '').trim();
+        if (cleanCaptcha.isEmpty && !preserveExistingCookies) {
+          await pool.clearAllCookies();
+        }
+        await _casAcquireLanding(
+          CampusServiceUrl.ehall,
+          next,
+          captchaCode: cleanCaptcha.isEmpty ? null : cleanCaptcha,
+        );
       }
       if (myEpoch != _authEpoch) return;
       await vault.write(
@@ -212,9 +305,14 @@ class AhpuAuthEngine {
 
   /// 从官方统一身份认证 WebView 登录结果同步会话 Cookie（含 HttpOnly `CASTGC` 与 WebVPN 票据），
   /// 同时支持「纯网页认证」和「验证码风控网页补签」。
+  ///
+  /// 在 iOS 上针对 `WKWebView` WebContent → 主进程 `WKHTTPCookieStore` 存在 150–400ms
+  /// 异步同步延迟的特性，内置最多 5 次退避轮询，避免刚完成登录就抢跑读空。
   Future<({int cookieCount, String studentId})> bindWebSessionFromWebView({
     String? studentIdHint,
     String? passwordHint,
+    @visibleForTesting TargetPlatform? platformOverride,
+    @visibleForTesting List<Duration>? iosRetryDelaysOverride,
   }) async {
     final List<({Uri uri, Map<String, String> pathOverrides})> sources =
         <({Uri uri, Map<String, String> pathOverrides})>[
@@ -244,36 +342,62 @@ class AhpuAuthEngine {
           ),
         ];
 
+    final TargetPlatform effectivePlatform =
+        platformOverride ?? defaultTargetPlatform;
+    final List<Duration> delays = effectivePlatform == TargetPlatform.iOS
+        ? (iosRetryDelaysOverride ??
+            const <Duration>[
+              Duration.zero,
+              Duration(milliseconds: 200),
+              Duration(milliseconds: 350),
+              Duration(milliseconds: 500),
+              Duration(milliseconds: 800),
+            ])
+        : const <Duration>[Duration.zero];
+
     bool hasCastgc = false;
     bool hasWebVpn = false;
     int syncedCount = 0;
 
-    for (final src in sources) {
-      final String raw = await NativeBridge.instance.getWebViewCookies(
-        src.uri.toString(),
-      );
-      if (raw.trim().isEmpty) continue;
-      final List<Cookie> parsed = parseRawCookieHeader(raw);
-      if (parsed.isEmpty) continue;
-      for (final Cookie c in parsed) {
-        final String upper = c.name.toUpperCase();
-        if (upper == 'CASTGC' && c.value.trim().isNotEmpty) {
-          hasCastgc = true;
-        }
-        if ((upper == 'ACCESS_TOKEN' ||
-                upper == 'GUESTSESSIONID' ||
-                upper == 'ENTOKEN') &&
-            c.value.trim().isNotEmpty) {
-          hasWebVpn = true;
-        }
-        for (final MapEntry<String, String> ov in src.pathOverrides.entries) {
-          if (ov.key.toLowerCase() == c.name.toLowerCase()) {
-            c.path = ov.value;
+    for (final Duration delay in delays) {
+      if (delay > Duration.zero) {
+        await Future<void>.delayed(delay);
+      }
+      hasCastgc = false;
+      hasWebVpn = false;
+      syncedCount = 0;
+
+      for (final src in sources) {
+        final String raw = await NativeBridge.instance.getWebViewCookies(
+          src.uri.toString(),
+        );
+        if (raw.trim().isEmpty) continue;
+        final List<Cookie> parsed = parseRawCookieHeader(raw);
+        if (parsed.isEmpty) continue;
+        for (final Cookie c in parsed) {
+          final String upper = c.name.toUpperCase();
+          if (upper == 'CASTGC' && c.value.trim().isNotEmpty) {
+            hasCastgc = true;
+          }
+          if ((upper == 'ACCESS_TOKEN' ||
+                  upper == 'GUESTSESSIONID' ||
+                  upper == 'ENTOKEN') &&
+              c.value.trim().isNotEmpty) {
+            hasWebVpn = true;
+          }
+          for (final MapEntry<String, String> ov in src.pathOverrides.entries) {
+            if (ov.key.toLowerCase() == c.name.toLowerCase()) {
+              c.path = ov.value;
+            }
           }
         }
+        await pool.cookieJar.saveFromResponse(src.uri, parsed);
+        syncedCount += parsed.length;
       }
-      await pool.cookieJar.saveFromResponse(src.uri, parsed);
-      syncedCount += parsed.length;
+
+      if (hasCastgc || hasWebVpn) {
+        break;
+      }
     }
 
     if (!hasCastgc && !hasWebVpn) {
@@ -412,7 +536,7 @@ class AhpuAuthEngine {
     }
     if (!cred.hasPassword) {
       throw const CampusCredentialError(
-        '当前为纯网页会话登录，暂不支持导出通行密钥，请改用学号密码绑定或在新设备使用网页认证',
+        '当前为纯网页会话登录，请勾选「附带当前会话票根」导出 ahpukey2 或在新设备使用网页认证',
       );
     }
     return AhpuPasskeyVault.encode(
@@ -422,17 +546,90 @@ class AhpuAuthEngine {
     );
   }
 
-  /// 导入加密通行密钥并完成本地保存（默认联网校验）。
+  /// 导出加密通行密钥（支持可选附带当前已过风控的 `CASTGC` 票根输出 `ahpukey2:`）。
+  Future<String> exportPasskeyAsync({bool includeSession = false}) async {
+    final PortalCredential? cred = credential.value;
+    if (cred == null) {
+      throw const CampusCredentialError('尚未绑定统一门户，无法导出通行密钥');
+    }
+    String? castgc;
+    if (includeSession) {
+      try {
+        final List<Cookie> casCookies = await pool.cookieJar.loadForRequest(
+          Uri.parse('$_authBase$_loginPath'),
+        );
+        for (final Cookie c in casCookies) {
+          if (c.name.toUpperCase() == 'CASTGC' && c.value.trim().isNotEmpty) {
+            castgc = c.value.trim();
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    if (!cred.hasPassword && (castgc == null || castgc.isEmpty)) {
+      throw const CampusCredentialError(
+        '当前为纯网页登录且暂无有效 CASTGC 票根，请先完成网页补签后再导出',
+      );
+    }
+    return AhpuPasskeyVault.encode(
+      studentId: cred.studentId,
+      password: cred.password,
+      displayName: cred.displayName,
+      castgc: castgc,
+    );
+  }
+
+  /// 导入加密通行密钥（兼容 `ahpukey1:` 与附带 `CASTGC` 的 `ahpukey2:`）并完成本地保存。
   Future<void> importPasskey(String payload, {bool verifyOnline = true}) async {
     final decoded = AhpuPasskeyVault.decode(payload);
     if (decoded == null) {
       throw const CampusCredentialError('通行密钥格式无效或已损坏，请重新导出');
     }
+    final bool hasTgc = decoded.castgc != null && decoded.castgc!.isNotEmpty;
+    if (hasTgc) {
+      final Cookie tgcCookie = Cookie('CASTGC', decoded.castgc!)
+        ..path = '/authserver'
+        ..httpOnly = true
+        ..secure = true;
+      await pool.cookieJar.saveFromResponse(
+        Uri.parse('$_authBase$_loginPath'),
+        <Cookie>[tgcCookie],
+      );
+    }
+
+    if (decoded.password.isEmpty && hasTgc) {
+      // 纯网页会话模式导出的 ahpukey2:，直接复用 CASTGC 验活并落盘
+      final PortalCredential webCred = PortalCredential(
+        studentId: decoded.studentId,
+        password: '',
+        displayName: decoded.displayName,
+        isWebSession: true,
+      );
+      if (verifyOnline) {
+        await _casAcquireLanding(CampusServiceUrl.ehall, webCred);
+      }
+      await vault.write(
+        _credKey,
+        jsonEncode(<String, Object?>{
+          'sid': webCred.studentId,
+          'pwd': '',
+          'webSession': true,
+          if (webCred.displayName != null) 'name': webCred.displayName,
+        }),
+      );
+      _serviceSessions.clear();
+      credential.value = webCred;
+      status.value = AuthStatus.bound;
+      _log.info('auth.passkey_v2_session_imported');
+      return;
+    }
+
     await bindCredentials(
       studentId: decoded.studentId,
       password: decoded.password,
       displayName: decoded.displayName,
       verifyOnline: verifyOnline,
+      preserveExistingCookies: hasTgc,
     );
   }
 
@@ -451,6 +648,7 @@ class AhpuAuthEngine {
     _lastJwxtRequestAt = null;
     await vault.delete(_credKey);
     await pool.clearAllCookies();
+    await NativeBridge.instance.clearWebViewCookies();
     try {
       await WebViewCookieManager().clearCookies();
     } catch (_) {}
@@ -458,7 +656,11 @@ class AhpuAuthEngine {
   }
 
   /// 将统一身份认证（`CASTGC`）、校外 WebVPN（`:443`/`:10443`）与目标业务 Cookie
-  /// 同步注入 Android WebView，实现一次绑定全站网页免二次登录。
+  /// 同步注入 WebView，实现一次绑定全站网页免二次登录。
+  ///
+  /// 在 iOS 上优先通过原生 `setWebViewCookies` 直接构造完整 `HTTPCookie`
+  /// （含 `domain`/`path`/`secure`/`expires`）写入 `WKHTTPCookieStore`，
+  /// 彻底解决 `webview_flutter_wkwebview` 丢失 `Secure` 标记导致二次登录的问题。
   Future<void> syncCookiesToWebView({
     List<Uri> extraUris = const <Uri>[],
     bool ensureWebVpn = true,
@@ -490,7 +692,6 @@ class AhpuAuthEngine {
     }
 
     try {
-      final WebViewCookieManager manager = WebViewCookieManager();
       final Set<Uri> targets = <Uri>{
         Uri.parse('$_authBase$_loginPath'),
         Uri.parse('$_authBase/'),
@@ -507,7 +708,9 @@ class AhpuAuthEngine {
           targets.add(pool.codec.rewriteUri(u));
         }
       }
-      int syncedCount = 0;
+
+      final List<Map<String, Object?>> nativePayload = <Map<String, Object?>>[];
+      final List<WebViewCookie> fallbackCookies = <WebViewCookie>[];
       final Set<String> dedupe = <String>{};
       for (final Uri uri in targets) {
         if (!uri.hasAuthority) continue;
@@ -517,7 +720,16 @@ class AhpuAuthEngine {
           final String path = c.path ?? '/';
           final String sig = '$domain|$path|${c.name}';
           if (!dedupe.add(sig)) continue;
-          await manager.setCookie(
+          nativePayload.add(<String, Object?>{
+            'name': c.name,
+            'value': c.value,
+            'domain': domain,
+            'path': path,
+            'secure': c.secure || uri.scheme.toLowerCase() == 'https',
+            if (c.expires != null)
+              'expiresEpochMs': c.expires!.millisecondsSinceEpoch,
+          });
+          fallbackCookies.add(
             WebViewCookie(
               name: c.name,
               value: c.value,
@@ -525,13 +737,24 @@ class AhpuAuthEngine {
               path: path,
             ),
           );
-          syncedCount++;
+        }
+      }
+
+      final bool handledNatively = await NativeBridge.instance
+          .setWebViewCookies(nativePayload);
+      if (!handledNatively && fallbackCookies.isNotEmpty) {
+        final WebViewCookieManager manager = WebViewCookieManager();
+        for (final WebViewCookie wvCookie in fallbackCookies) {
+          await manager.setCookie(wvCookie);
         }
       }
       await NativeBridge.instance.flushWebViewCookies();
       _log.info(
         'webview.cookies_synced',
-        fields: <String, Object?>{'count': syncedCount},
+        fields: <String, Object?>{
+          'count': nativePayload.length,
+          'nativeBridge': handledNatively,
+        },
       );
     } catch (error, stackTrace) {
       _log.warning(
@@ -837,8 +1060,10 @@ class AhpuAuthEngine {
     String serviceUrl,
     PortalCredential cred, {
     bool allowRetryAfterWait = true,
+    String? captchaCode,
   }) async {
     final String loginUrl = buildCasLoginUrl(_authBase, serviceUrl);
+    final String cleanCaptcha = (captchaCode ?? '').trim();
     try {
       // 若已有全局 CAS 表单提交在途，先等待其拿到 CASTGC 再走 SSO 302 免密放行
       final Future<void>? activeSubmit = _casSubmitInflight;
@@ -925,12 +1150,13 @@ class AhpuAuthEngine {
       try {
         // 关键修复：若此前 CookieJar 残留失效 CASTGC / 冲突 SESSION，清理 authserver
         // 域 Cookie 后重新拉取干净表单再提交，彻底避免双 SESSION 触发 401 打爆验证码风控。
+        // 若用户携带了图形验证码，则保留当前 SESSION 以匹配服务端图形验证码状态。
         final List<Cookie> staleCasCookies = await pool.cookieJar
             .loadForRequest(Uri.parse(loginUrl));
         final bool hadStaleTgc = staleCasCookies.any(
           (Cookie c) => c.name.toUpperCase() == 'CASTGC',
         );
-        if (hadStaleTgc) {
+        if (hadStaleTgc && cleanCaptcha.isEmpty) {
           await pool.clearHostCookies(CampusHosts.authserver);
           prefetchedFormRes = null;
         }
@@ -979,9 +1205,9 @@ class AhpuAuthEngine {
         }
 
         final bool needCaptcha = await _checkNeedCaptcha(cred.studentId);
-        if (needCaptcha) {
+        if (needCaptcha && cleanCaptcha.isEmpty) {
           throw const CampusAuthError(
-            '统一身份认证触发验证码风控，请使用网页补签完成验证',
+            '统一身份认证触发验证码风控，请填写验证码或使用网页补签完成验证',
             code: 'captcha_required',
             stage: 'cas.captcha',
           );
@@ -998,7 +1224,7 @@ class AhpuAuthEngine {
             data: <String, String>{
               'username': cred.studentId,
               'password': encryptedPwd,
-              'captcha': '',
+              'captcha': cleanCaptcha,
               'execution': formParams.execution,
               '_eventId': formParams.eventId,
               'cllt': formParams.cllt,

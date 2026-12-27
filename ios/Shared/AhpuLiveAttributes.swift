@@ -1,5 +1,8 @@
 import Foundation
+
+#if canImport(UIKit)
 import UIKit
+#endif
 
 #if canImport(ActivityKit)
 import ActivityKit
@@ -58,7 +61,9 @@ enum AhpuSharedStore {
       let file = dir.appendingPathComponent(payloadFilename)
       try? json.data(using: .utf8)?.write(to: file, options: .atomic)
     }
+    #if canImport(UIKit)
     syncSkinVisualAssets(fromPayloadJson: json)
+    #endif
   }
 
   static func loadPayload() -> String? {
@@ -85,6 +90,7 @@ enum AhpuSharedStore {
     }
   }
 
+  #if canImport(UIKit)
   static func loadSharedImage(filename: String) -> UIImage? {
     guard let dir = containerURL() else { return nil }
     let file = dir.appendingPathComponent(filename)
@@ -131,55 +137,142 @@ enum AhpuSharedStore {
       try? outData.write(to: dest, options: .atomic)
     }
   }
+  #endif
 }
 
-// MARK: - Shared Payload Models (Parsed from widget_sync.dart JSON)
+// MARK: - Shared Payload Models (100% Aligned with lib/app/widget_sync.dart)
 
 struct AhpuWidgetCourse: Hashable {
   let name: String
   let room: String
   let teacher: String
-  let nodeText: String
+  let startNode: Int
+  let endNode: Int
+  let startTime: String
+  let endTime: String
   let timeRange: String
-  let startMin: Int
-  let endMin: Int
+  let startMinutes: Int
+  let endMinutes: Int
   let colorIndex: Int
   let isEndingCourse: Bool
+
+  /// 兼容旧调用点别名
+  var startMin: Int { startMinutes }
+  var endMin: Int { endMinutes }
+
+  var nodeText: String {
+    guard startNode > 0 && endNode > 0 else { return "" }
+    return startNode == endNode ? "第\(startNode)节" : "第\(startNode)-\(endNode)节"
+  }
+
+  var compactNodeText: String {
+    guard startNode > 0 && endNode > 0 else { return "" }
+    return startNode == endNode ? "\(startNode)节" : "\(startNode)-\(endNode)节"
+  }
+
+  var displayStartTime: String {
+    if !startTime.isEmpty { return startTime }
+    return String(format: "%02d:%02d", startMinutes / 60, startMinutes % 60)
+  }
+
+  var displayEndTime: String {
+    if !endTime.isEmpty { return endTime }
+    return String(format: "%02d:%02d", endMinutes / 60, endMinutes % 60)
+  }
+
+  var displayTimeRange: String {
+    if !timeRange.isEmpty { return timeRange }
+    return "\(displayStartTime)-\(displayEndTime)"
+  }
 }
 
 struct AhpuWidgetExam: Hashable {
   let courseName: String
+  let dateText: String
+  let daysLeft: Int
   let room: String
   let seat: String
   let timeRange: String
-  let startMin: Int
-  let endMin: Int
-  let daysRemaining: Int
+  let startMinutes: Int
+  let endMinutes: Int
+
+  var startMin: Int { startMinutes }
+  var endMin: Int { endMinutes }
+  var daysRemaining: Int { daysLeft }
+
+  func withAdjustedDaysLeft(_ newDays: Int) -> AhpuWidgetExam {
+    AhpuWidgetExam(
+      courseName: courseName,
+      dateText: dateText,
+      daysLeft: newDays,
+      room: room,
+      seat: seat,
+      timeRange: timeRange,
+      startMinutes: startMinutes,
+      endMinutes: endMinutes
+    )
+  }
 }
 
 struct AhpuWidgetDay: Hashable {
   let isoDate: String
+  let dayOfWeek: Int
   let label: String
   let dateText: String
+  let isToday: Bool
   let courses: [AhpuWidgetCourse]
   let exams: [AhpuWidgetExam]
 }
 
 struct AhpuWidgetPrefs {
+  let layoutMode: String
   let dualColumn: Bool
+  let compactStyle: String
+  let weekStyle: String
   let themeMode: String
   let pureBlackDark: Bool
   let opacity: Double
+  let syncPalette: Bool
   let showTomorrow: Bool
   let showWeather: Bool
+  let showTeacher: Bool
   let showRoom: Bool
   let showNodes: Bool
+  let showRemaining: Bool
   let liveUpdatesEnabled: Bool
   let liveUpdatesLeadMinutes: Int
   let liveUpdatesShowExam: Bool
   let liveElectricityEnabled: Bool
   let liveElectricityThresholdYuan: Double
+  let liveChipDisplayMode: String
+  let liveShowNextClassHint: Bool
   let liveElectricityQuietNight: Bool
+
+  var normalizedLayoutMode: String {
+    switch layoutMode {
+    case "focusTimeline", "dualColumn", "agendaList":
+      return layoutMode
+    default:
+      return dualColumn ? "dualColumn" : "focusTimeline"
+    }
+  }
+
+  var normalizedCompactStyle: String {
+    compactStyle == "compactStack" ? "compactStack" : "focusTime"
+  }
+
+  var normalizedWeekStyle: String {
+    weekStyle == "colorGrid" ? "colorGrid" : "bentoRows"
+  }
+
+  var normalizedChipDisplayMode: String {
+    switch liveChipDisplayMode {
+    case "countdown", "roomTime":
+      return liveChipDisplayMode
+    default:
+      return "smart"
+    }
+  }
 }
 
 struct AhpuWidgetWeather {
@@ -187,6 +280,7 @@ struct AhpuWidgetWeather {
   let tempText: String
   let condLabel: String
   let tomorrowText: String
+  let campusShort: String
   let tip: String
   let isSevere: Bool
 }
@@ -195,12 +289,25 @@ struct AhpuWidgetElectricity {
   let available: Bool
   let balanceYuan: Double
   let buildingName: String
+  let roomLabel: String
 }
 
 struct AhpuWidgetPayload {
+  let generatedAt: String
   let payloadDate: String
+  let tomorrowDate: String
+  let termCode: String
   let week: Int
   let weekLabel: String
+  let todayTitle: String
+  let todayShortTitle: String
+  let todayCompactDate: String
+  let tomorrowTitle: String
+  let tomorrowShortTitle: String
+  let tomorrowCompactDate: String
+  let tomorrowHasEarlyEight: Bool
+  let nextDayTitle: String
+  let nextDayHasEarlyEight: Bool
   let accentArgb: Int64
   let paletteArgbs: [Int64]
   let skinId: String
@@ -208,6 +315,13 @@ struct AhpuWidgetPayload {
   let prefs: AhpuWidgetPrefs
   let weather: AhpuWidgetWeather
   let electricity: AhpuWidgetElectricity
+  let today: [AhpuWidgetCourse]
+  let tomorrow: [AhpuWidgetCourse]
+  let nextDayCourses: [AhpuWidgetCourse]
+  let todayExams: [AhpuWidgetExam]
+  let tomorrowExams: [AhpuWidgetExam]
+  let upcomingExams: [AhpuWidgetExam]
+  let weekDays: [AhpuWidgetDay]
   let upcomingDays: [AhpuWidgetDay]
 
   static func parse(_ json: String?) -> AhpuWidgetPayload? {
@@ -218,20 +332,30 @@ struct AhpuWidgetPayload {
     }
 
     let prefsDict = (root["prefs"] as? [String: Any]) ?? [:]
+    let dualCol = (prefsDict["dualColumn"] as? Bool) ?? false
+    let rawLayout = (prefsDict["layoutMode"] as? String) ?? (dualCol ? "dualColumn" : "focusTimeline")
     let prefs = AhpuWidgetPrefs(
-      dualColumn: (prefsDict["dualColumn"] as? Bool) ?? false,
+      layoutMode: rawLayout,
+      dualColumn: dualCol || rawLayout == "dualColumn",
+      compactStyle: (prefsDict["compactStyle"] as? String) ?? "focusTime",
+      weekStyle: (prefsDict["weekStyle"] as? String) ?? "bentoRows",
       themeMode: (prefsDict["themeMode"] as? String) ?? "system",
       pureBlackDark: (prefsDict["pureBlackDark"] as? Bool) ?? false,
       opacity: (prefsDict["opacity"] as? NSNumber)?.doubleValue ?? 0.94,
+      syncPalette: (prefsDict["syncPalette"] as? Bool) ?? true,
       showTomorrow: (prefsDict["showTomorrow"] as? Bool) ?? true,
       showWeather: (prefsDict["showWeather"] as? Bool) ?? true,
+      showTeacher: (prefsDict["showTeacher"] as? Bool) ?? false,
       showRoom: (prefsDict["showRoom"] as? Bool) ?? true,
       showNodes: (prefsDict["showNodes"] as? Bool) ?? true,
+      showRemaining: (prefsDict["showRemaining"] as? Bool) ?? true,
       liveUpdatesEnabled: (prefsDict["liveUpdatesEnabled"] as? Bool) ?? false,
       liveUpdatesLeadMinutes: (prefsDict["liveUpdatesLeadMinutes"] as? NSNumber)?.intValue ?? 20,
       liveUpdatesShowExam: (prefsDict["liveUpdatesShowExam"] as? Bool) ?? true,
       liveElectricityEnabled: (prefsDict["liveElectricityEnabled"] as? Bool) ?? true,
       liveElectricityThresholdYuan: (prefsDict["liveElectricityThresholdYuan"] as? NSNumber)?.doubleValue ?? 20.0,
+      liveChipDisplayMode: (prefsDict["liveChipDisplayMode"] as? String) ?? "smart",
+      liveShowNextClassHint: (prefsDict["liveShowNextClassHint"] as? Bool) ?? true,
       liveElectricityQuietNight: (prefsDict["liveElectricityQuietNight"] as? Bool) ?? true
     )
 
@@ -241,39 +365,50 @@ struct AhpuWidgetPayload {
       tempText: (wDict["tempText"] as? String) ?? "",
       condLabel: (wDict["condLabel"] as? String) ?? "",
       tomorrowText: (wDict["tomorrowText"] as? String) ?? "",
+      campusShort: (wDict["campusShort"] as? String) ?? "",
       tip: (wDict["tip"] as? String) ?? "",
       isSevere: (wDict["isSevere"] as? Bool) ?? false
     )
 
     let eDict = (root["electricity"] as? [String: Any]) ?? [:]
-    let elecBalance = (eDict["balanceYuan"] as? NSNumber)?.doubleValue ?? -1.0
+    let elecBalance = (eDict["balanceYuan"] as? NSNumber)?.doubleValue ?? 0.0
     let electricity = AhpuWidgetElectricity(
-      available: (eDict["hasData"] as? Bool) ?? (elecBalance >= 0),
+      available: (eDict["hasData"] as? Bool) ?? false,
       balanceYuan: elecBalance,
-      buildingName: (eDict["buildingName"] as? String) ?? (eDict["roomLabel"] as? String) ?? ""
+      buildingName: (eDict["buildingName"] as? String) ?? "",
+      roomLabel: (eDict["roomLabel"] as? String) ?? (eDict["buildingName"] as? String) ?? ""
     )
 
     let skinDict = (root["skin"] as? [String: Any]) ?? [:]
-    let rawUpcoming = (root["upcomingDays"] as? [[String: Any]]) ?? []
-    let days = rawUpcoming.map { d -> AhpuWidgetDay in
-      let courses = ((d["courses"] as? [[String: Any]]) ?? []).map { parseCourse($0) }
-      let exams = ((d["exams"] as? [[String: Any]]) ?? []).map { parseExam($0) }
-      return AhpuWidgetDay(
-        isoDate: (d["isoDate"] as? String) ?? "",
-        label: (d["label"] as? String) ?? "",
-        dateText: (d["dateText"] as? String) ?? "",
-        courses: courses.sorted { $0.startMin < $1.startMin },
-        exams: exams.sorted { $0.startMin < $1.startMin }
-      )
-    }
+    let todayCourses = ((root["today"] as? [[String: Any]]) ?? []).map(parseCourse).sorted { $0.startMinutes < $1.startMinutes }
+    let tomorrowCourses = ((root["tomorrow"] as? [[String: Any]]) ?? []).map(parseCourse).sorted { $0.startMinutes < $1.startMinutes }
+    let nextDayCourses = ((root["nextDayCourses"] as? [[String: Any]]) ?? []).map(parseCourse).sorted { $0.startMinutes < $1.startMinutes }
+    let todayExams = ((root["todayExams"] as? [[String: Any]]) ?? []).map(parseExam).sorted { $0.startMinutes < $1.startMinutes }
+    let tomorrowExams = ((root["tomorrowExams"] as? [[String: Any]]) ?? []).map(parseExam).sorted { $0.startMinutes < $1.startMinutes }
+    let upcomingExams = ((root["upcomingExams"] as? [[String: Any]]) ?? []).map(parseExam)
+
+    let weekDays = ((root["weekDays"] as? [[String: Any]]) ?? []).map(parseDay)
+    let upcomingDays = ((root["upcomingDays"] as? [[String: Any]]) ?? []).map(parseDay)
 
     let paletteNums = (root["paletteArgbs"] as? [NSNumber]) ?? []
     let palette = paletteNums.map(\.int64Value)
 
     return AhpuWidgetPayload(
+      generatedAt: (root["generatedAt"] as? String) ?? "",
       payloadDate: (root["payloadDate"] as? String) ?? "",
+      tomorrowDate: (root["tomorrowDate"] as? String) ?? "",
+      termCode: (root["termCode"] as? String) ?? "",
       week: (root["week"] as? NSNumber)?.intValue ?? 1,
       weekLabel: (root["weekLabel"] as? String) ?? "",
+      todayTitle: (root["todayTitle"] as? String) ?? "",
+      todayShortTitle: (root["todayShortTitle"] as? String) ?? "",
+      todayCompactDate: (root["todayCompactDate"] as? String) ?? "",
+      tomorrowTitle: (root["tomorrowTitle"] as? String) ?? "",
+      tomorrowShortTitle: (root["tomorrowShortTitle"] as? String) ?? "",
+      tomorrowCompactDate: (root["tomorrowCompactDate"] as? String) ?? "",
+      tomorrowHasEarlyEight: (root["tomorrowHasEarlyEight"] as? Bool) ?? false,
+      nextDayTitle: (root["nextDayTitle"] as? String) ?? "",
+      nextDayHasEarlyEight: (root["nextDayHasEarlyEight"] as? Bool) ?? false,
       accentArgb: (root["accentArgb"] as? NSNumber)?.int64Value ?? 0xFF0082EF,
       paletteArgbs: palette,
       skinId: (skinDict["skinId"] as? String) ?? "",
@@ -281,50 +416,379 @@ struct AhpuWidgetPayload {
       prefs: prefs,
       weather: weather,
       electricity: electricity,
-      upcomingDays: days
+      today: todayCourses,
+      tomorrow: tomorrowCourses,
+      nextDayCourses: nextDayCourses,
+      todayExams: todayExams,
+      tomorrowExams: tomorrowExams,
+      upcomingExams: upcomingExams,
+      weekDays: weekDays,
+      upcomingDays: upcomingDays
+    )
+  }
+
+  private static func parseDay(_ d: [String: Any]) -> AhpuWidgetDay {
+    let courses = ((d["courses"] as? [[String: Any]]) ?? []).map(parseCourse).sorted { $0.startMinutes < $1.startMinutes }
+    let exams = ((d["exams"] as? [[String: Any]]) ?? []).map(parseExam).sorted { $0.startMinutes < $1.startMinutes }
+    return AhpuWidgetDay(
+      isoDate: (d["isoDate"] as? String) ?? "",
+      dayOfWeek: (d["dayOfWeek"] as? NSNumber)?.intValue ?? 1,
+      label: (d["label"] as? String) ?? "",
+      dateText: (d["dateText"] as? String) ?? "",
+      isToday: (d["isToday"] as? Bool) ?? false,
+      courses: courses,
+      exams: exams
     )
   }
 
   private static func parseCourse(_ raw: [String: Any]) -> AhpuWidgetCourse {
-    AhpuWidgetCourse(
+    let startTime = (raw["startTime"] as? String) ?? ""
+    let endTime = (raw["endTime"] as? String) ?? ""
+    let timeRange = (raw["timeRange"] as? String) ?? ""
+    let startMin = (raw["startMinutes"] as? NSNumber)?.intValue
+      ?? (raw["startMin"] as? NSNumber)?.intValue
+      ?? parseHHMM(startTime)
+      ?? parseRangeStart(timeRange)
+      ?? 480
+    let endMin = (raw["endMinutes"] as? NSNumber)?.intValue
+      ?? (raw["endMin"] as? NSNumber)?.intValue
+      ?? parseHHMM(endTime)
+      ?? parseRangeEnd(timeRange)
+      ?? (startMin + 100)
+
+    return AhpuWidgetCourse(
       name: (raw["name"] as? String) ?? "",
       room: (raw["room"] as? String) ?? "",
       teacher: (raw["teacher"] as? String) ?? "",
-      nodeText: (raw["nodeText"] as? String) ?? "",
-      timeRange: (raw["timeRange"] as? String) ?? "",
-      startMin: (raw["startMin"] as? NSNumber)?.intValue ?? 480,
-      endMin: (raw["endMin"] as? NSNumber)?.intValue ?? 580,
+      startNode: (raw["startNode"] as? NSNumber)?.intValue ?? 0,
+      endNode: (raw["endNode"] as? NSNumber)?.intValue ?? 0,
+      startTime: startTime,
+      endTime: endTime,
+      timeRange: timeRange,
+      startMinutes: startMin,
+      endMinutes: endMin,
       colorIndex: (raw["colorIndex"] as? NSNumber)?.intValue ?? 0,
       isEndingCourse: (raw["isEndingCourse"] as? Bool) ?? false
     )
   }
 
   private static func parseExam(_ raw: [String: Any]) -> AhpuWidgetExam {
-    AhpuWidgetExam(
+    let timeRange = (raw["timeRange"] as? String) ?? ""
+    let startMin = (raw["startMinutes"] as? NSNumber)?.intValue
+      ?? (raw["startMin"] as? NSNumber)?.intValue
+      ?? parseRangeStart(timeRange)
+      ?? 0
+    let endMin = (raw["endMinutes"] as? NSNumber)?.intValue
+      ?? (raw["endMin"] as? NSNumber)?.intValue
+      ?? parseRangeEnd(timeRange)
+      ?? 0
+    let daysLeft = (raw["daysLeft"] as? NSNumber)?.intValue
+      ?? (raw["daysRemaining"] as? NSNumber)?.intValue
+      ?? 0
+    return AhpuWidgetExam(
       courseName: (raw["courseName"] as? String) ?? (raw["name"] as? String) ?? "",
+      dateText: (raw["dateText"] as? String) ?? "",
+      daysLeft: daysLeft,
       room: (raw["room"] as? String) ?? "",
       seat: (raw["seat"] as? String) ?? "",
-      timeRange: (raw["timeRange"] as? String) ?? "",
-      startMin: (raw["startMin"] as? NSNumber)?.intValue ?? 540,
-      endMin: (raw["endMin"] as? NSNumber)?.intValue ?? 660,
-      daysRemaining: (raw["daysRemaining"] as? NSNumber)?.intValue ?? 0
+      timeRange: timeRange,
+      startMinutes: startMin,
+      endMinutes: endMin
     )
   }
 
-  static func isoDateString(for date: Date) -> String {
-    let cal = Calendar.current
-    let c = cal.dateComponents([.year, .month, .day], from: date)
+  private static func parseHHMM(_ raw: String) -> Int? {
+    let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")
+    guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return nil }
+    return h * 60 + m
+  }
+
+  private static func parseRangeStart(_ range: String) -> Int? {
+    let parts = range.split(separator: "-")
+    guard let first = parts.first else { return nil }
+    return parseHHMM(String(first))
+  }
+
+  private static func parseRangeEnd(_ range: String) -> Int? {
+    let parts = range.split(separator: "-")
+    guard parts.count >= 2 else { return nil }
+    return parseHHMM(String(parts[1]))
+  }
+
+  static func isoDateString(for date: Date, calendar: Calendar = .current) -> String {
+    let c = calendar.dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
   }
 
-  func day(for date: Date) -> AhpuWidgetDay? {
-    let key = Self.isoDateString(for: date)
-    return upcomingDays.first { $0.isoDate == key }
+  static func parseIsoDate(_ iso: String, calendar: Calendar = .current) -> Date? {
+    let parts = iso.split(separator: "-")
+    guard parts.count == 3,
+          let y = Int(parts[0]),
+          let m = Int(parts[1]),
+          let d = Int(parts[2]) else {
+      return nil
+    }
+    var comps = DateComponents()
+    comps.year = y
+    comps.month = m
+    comps.day = d
+    return calendar.date(from: comps)
   }
 
-  func nextDayWithSchedule(after date: Date) -> AhpuWidgetDay? {
-    let key = Self.isoDateString(for: date)
+  static func chineseWeekdayLabel(for date: Date, calendar: Calendar = .current) -> String {
+    let wd = calendar.component(.weekday, from: date) // 1=Sun, 2=Mon..7=Sat
+    switch wd {
+    case 2: return "周一"
+    case 3: return "周二"
+    case 4: return "周三"
+    case 5: return "周四"
+    case 6: return "周五"
+    case 7: return "周六"
+    default: return "周日"
+    }
+  }
+
+  func day(for date: Date, calendar: Calendar = .current) -> AhpuWidgetDay? {
+    let key = Self.isoDateString(for: date, calendar: calendar)
+    if let found = upcomingDays.first(where: { $0.isoDate == key }) {
+      return found
+    }
+    if key == payloadDate {
+      return AhpuWidgetDay(
+        isoDate: key,
+        dayOfWeek: ((calendar.component(.weekday, from: date) + 5) % 7) + 1,
+        label: Self.chineseWeekdayLabel(for: date, calendar: calendar),
+        dateText: todayCompactDate,
+        isToday: true,
+        courses: today,
+        exams: todayExams
+      )
+    }
+    if key == tomorrowDate {
+      return AhpuWidgetDay(
+        isoDate: key,
+        dayOfWeek: ((calendar.component(.weekday, from: date) + 5) % 7) + 1,
+        label: Self.chineseWeekdayLabel(for: date, calendar: calendar),
+        dateText: tomorrowCompactDate,
+        isToday: false,
+        courses: tomorrow,
+        exams: tomorrowExams
+      )
+    }
+    return nil
+  }
+
+  func nextDayWithSchedule(after date: Date, calendar: Calendar = .current) -> AhpuWidgetDay? {
+    let key = Self.isoDateString(for: date, calendar: calendar)
     return upcomingDays.first { $0.isoDate > key && (!$0.courses.isEmpty || !$0.exams.isEmpty) }
+  }
+}
+
+// MARK: - Unified Runtime State Machine (1:1 Parity with Android resolveWidgetRuntimeState)
+
+struct AhpuWidgetRuntimeState {
+  let nowDate: Date
+  let nowMinutes: Int
+  let todayIso: String
+  let dayOffset: Int
+  let isStaleCrossDay: Bool
+
+  let todayTitle: String
+  let todayShortTitle: String
+  let todayCompactDate: String
+  let tomorrowTitle: String
+  let tomorrowCompactDate: String
+
+  let allTodayCourses: [AhpuWidgetCourse]
+  let activeTodayCourses: [AhpuWidgetCourse]
+  let finishedTodayCount: Int
+
+  let allTodayExams: [AhpuWidgetExam]
+  let activeTodayExams: [AhpuWidgetExam]
+
+  let tomorrowCourses: [AhpuWidgetCourse]
+  let tomorrowExams: [AhpuWidgetExam]
+  let tomorrowHasEarlyEight: Bool
+
+  let nextDayTitle: String
+  let nextDayCourses: [AhpuWidgetCourse]
+  let nextDayHasEarlyEight: Bool
+
+  let upcomingExams: [AhpuWidgetExam]
+  let weatherTip: String
+  let weatherIsSevere: Bool
+
+  var allTodayFinished: Bool {
+    activeTodayCourses.isEmpty && activeTodayExams.isEmpty
+  }
+
+  var hasPreviewTarget: Bool {
+    !tomorrowCourses.isEmpty || !tomorrowExams.isEmpty || !nextDayCourses.isEmpty
+  }
+
+  var previewSectionTitle: String {
+    if !tomorrowCourses.isEmpty || !tomorrowExams.isEmpty {
+      return tomorrowCompactDate.isEmpty ? "明日预告" : "明天 \(tomorrowCompactDate)"
+    }
+    if !nextDayCourses.isEmpty && !nextDayTitle.isEmpty {
+      return nextDayTitle
+    }
+    return "明日无课"
+  }
+
+  var previewCourses: [AhpuWidgetCourse] {
+    if !tomorrowCourses.isEmpty { return tomorrowCourses }
+    return nextDayCourses
+  }
+
+  var previewHasEarlyEight: Bool {
+    if !tomorrowCourses.isEmpty { return tomorrowHasEarlyEight }
+    return nextDayHasEarlyEight
+  }
+
+  var nextFutureExam: AhpuWidgetExam? {
+    upcomingExams.first { $0.daysLeft > 0 }
+  }
+
+  static func resolve(
+    payload: AhpuWidgetPayload,
+    at date: Date,
+    calendar: Calendar = .current
+  ) -> AhpuWidgetRuntimeState {
+    let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+    let nowMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+    let todayIso = AhpuWidgetPayload.isoDateString(for: date, calendar: calendar)
+    let tomorrowDate = calendar.date(byAdding: .day, value: 1, to: date) ?? date
+    let tomorrowIso = AhpuWidgetPayload.isoDateString(for: tomorrowDate, calendar: calendar)
+
+    let dayOffset: Int
+    if let pDate = AhpuWidgetPayload.parseIsoDate(payload.payloadDate, calendar: calendar) {
+      let startP = calendar.startOfDay(for: pDate)
+      let startNow = calendar.startOfDay(for: date)
+      dayOffset = calendar.dateComponents([.day], from: startP, to: startNow).day ?? 0
+    } else {
+      dayOffset = 0
+    }
+
+    let todayLabel = AhpuWidgetPayload.chineseWeekdayLabel(for: date, calendar: calendar)
+    let tomorrowLabel = AhpuWidgetPayload.chineseWeekdayLabel(for: tomorrowDate, calendar: calendar)
+    let mNow = comps.month ?? 1
+    let dNow = comps.day ?? 1
+    let tComps = calendar.dateComponents([.month, .day], from: tomorrowDate)
+    let mTmr = tComps.month ?? 1
+    let dTmr = tComps.day ?? 1
+
+    let exactSameDay = (payload.payloadDate == todayIso)
+    let matchedTodayDay = payload.upcomingDays.first { $0.isoDate == todayIso }
+    let matchedTomorrowDay = payload.upcomingDays.first { $0.isoDate == tomorrowIso }
+
+    let isStale = !exactSameDay && matchedTodayDay == nil
+
+    let resolvedTodayCourses: [AhpuWidgetCourse]
+    let resolvedTodayExams: [AhpuWidgetExam]
+    let resolvedTomorrowCourses: [AhpuWidgetCourse]
+    let resolvedTomorrowExams: [AhpuWidgetExam]
+    let resolvedTomorrowEarlyEight: Bool
+    let resolvedNextTitle: String
+    let resolvedNextCourses: [AhpuWidgetCourse]
+    let resolvedNextEarlyEight: Bool
+
+    if exactSameDay {
+      resolvedTodayCourses = payload.today.isEmpty ? (matchedTodayDay?.courses ?? []) : payload.today
+      resolvedTodayExams = payload.todayExams.isEmpty ? (matchedTodayDay?.exams ?? []) : payload.todayExams
+      resolvedTomorrowCourses = payload.tomorrow.isEmpty ? (matchedTomorrowDay?.courses ?? []) : payload.tomorrow
+      resolvedTomorrowExams = payload.tomorrowExams.isEmpty ? (matchedTomorrowDay?.exams ?? []) : payload.tomorrowExams
+      resolvedTomorrowEarlyEight = payload.tomorrowHasEarlyEight
+        || ((resolvedTomorrowCourses.first?.startMinutes ?? 999) <= 500)
+      resolvedNextTitle = payload.nextDayTitle
+      resolvedNextCourses = payload.nextDayCourses
+      resolvedNextEarlyEight = payload.nextDayHasEarlyEight
+    } else if let td = matchedTodayDay {
+      resolvedTodayCourses = td.courses
+      resolvedTodayExams = td.exams
+      resolvedTomorrowCourses = matchedTomorrowDay?.courses ?? []
+      resolvedTomorrowExams = matchedTomorrowDay?.exams ?? []
+      resolvedTomorrowEarlyEight = (resolvedTomorrowCourses.first?.startMinutes ?? 999) <= 500
+
+      if resolvedTomorrowCourses.isEmpty,
+         let rollover = payload.upcomingDays.first(where: { $0.isoDate > tomorrowIso && !$0.courses.isEmpty }) {
+        resolvedNextTitle = "\(rollover.label) \(rollover.dateText)"
+        resolvedNextCourses = rollover.courses
+        resolvedNextEarlyEight = (rollover.courses.first?.startMinutes ?? 999) <= 500
+      } else {
+        resolvedNextTitle = ""
+        resolvedNextCourses = []
+        resolvedNextEarlyEight = false
+      }
+    } else {
+      resolvedTodayCourses = []
+      resolvedTodayExams = []
+      resolvedTomorrowCourses = []
+      resolvedTomorrowExams = []
+      resolvedTomorrowEarlyEight = false
+      resolvedNextTitle = ""
+      resolvedNextCourses = []
+      resolvedNextEarlyEight = false
+    }
+
+    let activeCourses = resolvedTodayCourses.filter { $0.endMinutes > nowMin }
+    let finishedCount = max(0, resolvedTodayCourses.count - activeCourses.count)
+    let activeExams = resolvedTodayExams.filter { $0.endMinutes <= 0 || $0.endMinutes > nowMin }
+
+    let shift = max(0, dayOffset)
+    let adjustedUpcoming = payload.upcomingExams.compactMap { ex -> AhpuWidgetExam? in
+      let left = ex.daysLeft - shift
+      if left < 0 { return nil }
+      if left == 0 && ex.endMinutes > 0 && ex.endMinutes <= nowMin { return nil }
+      return ex.withAdjustedDaysLeft(left)
+    }
+
+    let todayTitle = exactSameDay && !payload.todayTitle.isEmpty
+      ? payload.todayTitle
+      : "今天 \(mNow).\(dNow) \(todayLabel)"
+    let todayShort = exactSameDay && !payload.todayShortTitle.isEmpty
+      ? payload.todayShortTitle
+      : "\(mNow)月\(dNow)日 \(todayLabel)"
+    let todayCompact = exactSameDay && !payload.todayCompactDate.isEmpty
+      ? payload.todayCompactDate
+      : "\(mNow).\(dNow)"
+    let tmrTitle = exactSameDay && !payload.tomorrowTitle.isEmpty
+      ? payload.tomorrowTitle
+      : "明天 \(mTmr).\(dTmr) \(tomorrowLabel)"
+    let tmrCompact = exactSameDay && !payload.tomorrowCompactDate.isEmpty
+      ? payload.tomorrowCompactDate
+      : "\(mTmr).\(dTmr)"
+
+    let tip = (exactSameDay && payload.prefs.showWeather && payload.weather.enabled)
+      ? payload.weather.tip
+      : ""
+
+    return AhpuWidgetRuntimeState(
+      nowDate: date,
+      nowMinutes: nowMin,
+      todayIso: todayIso,
+      dayOffset: dayOffset,
+      isStaleCrossDay: isStale,
+      todayTitle: todayTitle,
+      todayShortTitle: todayShort,
+      todayCompactDate: todayCompact,
+      tomorrowTitle: tmrTitle,
+      tomorrowCompactDate: tmrCompact,
+      allTodayCourses: resolvedTodayCourses,
+      activeTodayCourses: activeCourses,
+      finishedTodayCount: finishedCount,
+      allTodayExams: resolvedTodayExams,
+      activeTodayExams: activeExams,
+      tomorrowCourses: resolvedTomorrowCourses,
+      tomorrowExams: resolvedTomorrowExams,
+      tomorrowHasEarlyEight: resolvedTomorrowEarlyEight,
+      nextDayTitle: resolvedNextTitle,
+      nextDayCourses: resolvedNextCourses,
+      nextDayHasEarlyEight: resolvedNextEarlyEight,
+      upcomingExams: adjustedUpcoming,
+      weatherTip: tip,
+      weatherIsSevere: exactSameDay && payload.weather.isSevere
+    )
   }
 }
 
@@ -342,6 +806,10 @@ struct AhpuLiveAttributes: ActivityAttributes {
     /// 灵动岛紧凑态短文案（严控 ≤4 字）
     var chipText: String
     var badgeText: String
+    /// 灵动岛短文案模式：`smart` | `countdown` | `roomTime`
+    var chipDisplayMode: String
+    /// 紧凑态短教室/时间文案（`roomTime` 模式优先展示）
+    var shortRoomTime: String
     /// 课程/考试开始时刻毫秒时间戳（0 表示无倒计时，如低电费）
     var targetEpochMs: Int64
     var accentArgb: Int64

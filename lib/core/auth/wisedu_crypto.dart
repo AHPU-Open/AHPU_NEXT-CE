@@ -73,18 +73,23 @@ abstract final class WiseduCrypto {
   }
 }
 
-/// AHPU Next 跨设备通行密钥（`ahpukey1:` 加密载荷）。
+/// AHPU Next 跨设备通行密钥（`ahpukey1:` 凭据载荷 / `ahpukey2:` 可选附带 `CASTGC` 会话票根）。
 ///
 /// 采用随机 16 字节 IV + AES-128-CBC + PKCS7 加密导出，支持扫码或剪贴板迁移。
 abstract final class AhpuPasskeyVault {
   static const String prefix = 'ahpukey1:';
+  static const String prefixV2 = 'ahpukey2:';
   static final Random _random = Random.secure();
 
-  /// 将学号与密码打包为加密通行密钥字符串。
+  /// 将学号、密码（以及可选的已过风控 `CASTGC` 会话票根）打包为加密通行密钥字符串。
+  ///
+  /// - 未附带 `castgc` 时输出 `ahpukey1:`，保持与旧版 100% 互通；
+  /// - 附带 `castgc` 时输出 `ahpukey2:`，供 Android ↔ iOS 跨设备免重过风控迁移。
   static String encode({
     required String studentId,
     required String password,
     String? displayName,
+    String? castgc,
     String? vaultKey,
   }) {
     final Uint8List keyBytes = Uint8List.fromList(
@@ -93,11 +98,14 @@ abstract final class AhpuPasskeyVault {
     final Uint8List ivBytes = Uint8List.fromList(
       List<int>.generate(16, (_) => _random.nextInt(256)),
     );
+    final String cleanTgc = (castgc ?? '').trim();
+    final bool isV2 = cleanTgc.isNotEmpty;
     final String jsonText = jsonEncode(<String, Object?>{
-      'v': 1,
+      'v': isV2 ? 2 : 1,
       'sid': studentId,
       'pwd': password,
       if (displayName != null && displayName.isNotEmpty) 'name': displayName,
+      if (isV2) 'tgc': cleanTgc,
       'ts': DateTime.now().millisecondsSinceEpoch,
     });
     final Uint8List encrypted = _cipher(
@@ -109,19 +117,32 @@ abstract final class AhpuPasskeyVault {
     final Uint8List combined = Uint8List(16 + encrypted.length)
       ..setRange(0, 16, ivBytes)
       ..setRange(16, 16 + encrypted.length, encrypted);
-    return '$prefix${base64UrlEncode(combined)}';
+    return '${isV2 ? prefixV2 : prefix}${base64UrlEncode(combined)}';
   }
 
-  /// 解析并校验 `ahpukey1:` 通行密钥，失败返回 `null`。
-  static ({String studentId, String password, String? displayName})? decode(
+  /// 解析并校验 `ahpukey1:` / `ahpukey2:` 通行密钥，失败返回 `null`。
+  static ({
+    String studentId,
+    String password,
+    String? displayName,
+    String? castgc,
+  })?
+  decode(
     String raw, {
     String? vaultKey,
   }) {
     final String trimmed = raw.trim();
-    if (!trimmed.startsWith(prefix)) return null;
+    final String matchedPrefix;
+    if (trimmed.startsWith(prefixV2)) {
+      matchedPrefix = prefixV2;
+    } else if (trimmed.startsWith(prefix)) {
+      matchedPrefix = prefix;
+    } else {
+      return null;
+    }
     try {
       final Uint8List combined = base64Url.decode(
-        base64Url.normalize(trimmed.substring(prefix.length)),
+        base64Url.normalize(trimmed.substring(matchedPrefix.length)),
       );
       if (combined.length < 32) return null;
       final Uint8List ivBytes = combined.sublist(0, 16);
@@ -139,11 +160,14 @@ abstract final class AhpuPasskeyVault {
       final String sid = '${decoded['sid'] ?? ''}'.trim();
       final String pwd = '${decoded['pwd'] ?? ''}';
       final String? name = decoded['name']?.toString().trim();
-      if (sid.isEmpty || pwd.isEmpty) return null;
+      final String? tgc = decoded['tgc']?.toString().trim();
+      final bool hasTgc = tgc != null && tgc.isNotEmpty;
+      if (sid.isEmpty || (pwd.isEmpty && !hasTgc)) return null;
       return (
         studentId: sid,
         password: pwd,
         displayName: (name == null || name.isEmpty) ? null : name,
+        castgc: hasTgc ? tgc : null,
       );
     } catch (_) {
       return null;

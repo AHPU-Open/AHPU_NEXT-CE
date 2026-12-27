@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/auth/auth_exceptions.dart';
 import '../../core/design/prism.dart';
+import '../../core/native/platform_helpers.dart';
 import 'second_class_controller.dart';
 import 'second_class_detail_page.dart';
 import 'second_class_models.dart';
@@ -1379,6 +1380,7 @@ class _SecondClassTranscriptPageState
 
   Future<void> _exportPdf() async {
     if (_exporting) return;
+    final Rect shareOrigin = resolveSharePositionOrigin(context);
     setState(() => _exporting = true);
     try {
       final File pdf = await widget.controller.downloadOfficialTranscriptPdf(
@@ -1388,6 +1390,7 @@ class _SecondClassTranscriptPageState
         ShareParams(
           files: <XFile>[XFile(pdf.path, mimeType: 'application/pdf')],
           subject: '安徽工程大学第二课堂成绩单',
+          sharePositionOrigin: shareOrigin,
         ),
       );
     } on CampusException catch (e) {

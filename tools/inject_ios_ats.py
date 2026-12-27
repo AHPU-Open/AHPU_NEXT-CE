@@ -65,6 +65,8 @@ def inject_ats(plist_path: pathlib.Path, hosts: list[str]) -> tuple[int, int]:
 
     # 允许校园网私网 IP（如 172.16.x.x 体测系统）明文 HTTP 访问
     ats["NSAllowsLocalNetworking"] = True
+    # 放宽 WKWebView 网页内容（校内公告/外链/学习通子资源）的 HTTP 加载，原生 URLSession 仍受 ATS 严格约束
+    ats["NSAllowsArbitraryLoadsInWebContent"] = True
 
     exception_domains = ats.get("NSExceptionDomains")
     if not isinstance(exception_domains, dict):
@@ -110,6 +112,7 @@ def run_self_test() -> int:
         ats = result.get("NSAppTransportSecurity", {})
         domains = ats.get("NSExceptionDomains", {})
         assert ats.get("NSAllowsLocalNetworking") is True
+        assert ats.get("NSAllowsArbitraryLoadsInWebContent") is True
         assert len(domains) == domain_count and domain_count >= 5
         assert ip_count >= 1
         for cfg in domains.values():

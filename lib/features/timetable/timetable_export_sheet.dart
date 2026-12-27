@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/native/platform_helpers.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
 import 'timetable_page.dart';
@@ -92,10 +93,14 @@ class _TimetableExportSheetBodyState extends State<TimetableExportSheetBody> {
       final String termCode =
           widget.controller.snapshot?.termCode ??
           AhpuCalendar.semesterForDate(DateTime.now()).termCode;
+      final Rect shareOrigin = mounted
+          ? resolveSharePositionOrigin(context)
+          : const Rect.fromLTWH(0, 0, 1, 1);
       await SharePlus.instance.share(
         ShareParams(
           files: <XFile>[XFile(outFile.path, mimeType: 'image/png')],
           text: 'AHPU Next · $termCode 第 ${widget.week} 周课表',
+          sharePositionOrigin: shareOrigin,
         ),
       );
       _log.info(

@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -7,6 +8,9 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // 按 Apple 规范在 didFinishLaunchingWithOptions 第一时间绑定通知代理，
+    // 防止冷启动点击系统通知时丢失目标路由。
+    UNUserNotificationCenter.current().delegate = IosNativeBridge.shared
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

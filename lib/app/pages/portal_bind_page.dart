@@ -11,6 +11,8 @@ import '../../core/auth/auth_exceptions.dart';
 import '../../core/auth/campus_services.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
+import '../../core/native/native_bridge.dart';
+import '../../core/native/platform_helpers.dart';
 import '../../core/net/campus_net.dart';
 
 /// 统一身份认证双模式绑定页：
@@ -37,15 +39,25 @@ class PortalBindPage extends StatefulWidget {
 }
 
 class _PortalBindPageState extends State<PortalBindPage> {
-  static const String _desktopUa =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  static const String _sameWindowCompatJs = '''
+(function() {
+  if (window.__ahpuPortalCompatInstalled) return;
+  window.__ahpuPortalCompatInstalled = true;
+  window.open = function(url) {
+    if (url && typeof url === 'string' && !url.startsWith('javascript:')) {
+      window.location.href = url;
+    }
+    return window;
+  };
+})();
+''';
 
   final TextEditingController _sidCtrl = TextEditingController();
   final TextEditingController _pwdCtrl = TextEditingController();
 
   late final PageController _pageCtrl;
   late int _modeIndex; // 0 账密认证, 1 网页认证
+  late bool _useDesktopUa;
   bool _obscure = true;
   bool _submitting = false;
   bool _syncingWeb = false;
@@ -61,6 +73,8 @@ class _PortalBindPageState extends State<PortalBindPage> {
   void initState() {
     super.initState();
     _modeIndex = widget.initialWebTab ? 1 : 0;
+    // iOS 小屏默认使用移动端 Safari UA 便于操作滑块/输入框，顶栏支持一键切桌面版扫码
+    _useDesktopUa = defaultTargetPlatform != TargetPlatform.iOS;
     _pageCtrl = PageController(initialPage: _modeIndex);
     final PortalCredential? cred = widget.authEngine.credential.value;
     if (cred != null && RegExp(r'^\d{6,20}$').hasMatch(cred.studentId)) {
@@ -97,13 +111,17 @@ class _PortalBindPageState extends State<PortalBindPage> {
     }
   }
 
+  String get _effectiveWebUa => _useDesktopUa
+      ? kCampusDesktopBrowserUserAgent
+      : resolveCampusMobileUserAgent();
+
   WebViewController _ensureWebController() {
     final WebViewController? existing = _webCtrl;
     if (existing != null) return existing;
     late final WebViewController ctrl;
     ctrl = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(_desktopUa)
+      ..setUserAgent(_effectiveWebUa)
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (int p) {
@@ -126,13 +144,31 @@ class _PortalBindPageState extends State<PortalBindPage> {
           },
           onPageFinished: (String url) {
             if (!mounted || _disposed) return;
+            unawaited(ctrl.runJavaScript(_sameWindowCompatJs).catchError((_) {}));
             _maybeAutoSyncWeb(url);
+          },
+          onWebResourceError: (WebResourceError err) {
+            // 忽略 iOS WKWebView 正常重定向取消 (-999) 与策略切换中断 (102)
+            if (err.errorCode == -999 || err.errorCode == 102) return;
           },
         ),
       )
       ..loadRequest(Uri.parse(PortalBindPage.officialWebAuthUrl));
     setState(() => _webCtrl = ctrl);
     return ctrl;
+  }
+
+  Future<void> _toggleWebUserAgent() async {
+    setState(() {
+      _useDesktopUa = !_useDesktopUa;
+      _error = null;
+      _webHint = _useDesktopUa
+          ? '已切换为桌面版视图（支持官方电脑端扫码登录）'
+          : '已切换为移动版视图（更适合手机屏幕输入与滑块验证）';
+    });
+    final WebViewController ctrl = _ensureWebController();
+    await ctrl.setUserAgent(_effectiveWebUa);
+    await ctrl.loadRequest(Uri.parse(PortalBindPage.officialWebAuthUrl));
   }
 
   bool _isLoginLandedUrl(String url) {
@@ -214,6 +250,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
   }
 
   Future<void> _switchWebAccount() async {
+    await NativeBridge.instance.clearWebViewCookies();
     try {
       await WebViewCookieManager().clearCookies();
     } catch (_) {}
@@ -227,17 +264,173 @@ class _PortalBindPageState extends State<PortalBindPage> {
     await ctrl.loadRequest(Uri.parse(PortalBindPage.officialWebAuthUrl));
   }
 
-  Future<void> _submit({required bool verifyOnline}) async {
+  void _switchToWebAuthTab() {
+    if (!mounted) return;
+    setState(() => _modeIndex = 1);
+    _ensureWebController();
+    if (_pageCtrl.hasClients) {
+      unawaited(
+        _pageCtrl.animateToPage(
+          1,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showNativeCaptchaSheet(Uint8List initialBytes) async {
+    Uint8List currentBytes = initialBytes;
+    bool refreshing = false;
+    final String? entered = await showPrismSheet<String>(
+      context: context,
+      title: '请输入图形验证码',
+      builder: (BuildContext ctx) {
+        final PrismPalette p = PrismPalette.of(ctx);
+        return PrismDisposableScope<TextEditingController>(
+          create: TextEditingController.new,
+          onDispose: (TextEditingController c) => c.dispose(),
+          builder: (BuildContext ctx, TextEditingController codeCtrl) {
+            return StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setSheetState) {
+                Future<void> reloadCaptcha() async {
+                  if (refreshing) return;
+                  setSheetState(() => refreshing = true);
+                  final Uint8List? next = await widget.authEngine
+                      .fetchCasCaptchaImage();
+                  if (!ctx.mounted) return;
+                  setSheetState(() {
+                    refreshing = false;
+                    if (next != null) currentBytes = next;
+                  });
+                }
+
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text(
+                        '学校统一认证中心触发了普通图形验证码，填写后可直接高速直连，无需跳转网页。',
+                        style: PrismTypography.footnote.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: TextField(
+                              controller: codeCtrl,
+                              autofocus: true,
+                              textInputAction: TextInputAction.done,
+                              decoration: const InputDecoration(
+                                hintText: '请输入右侧验证码',
+                                border: OutlineInputBorder(),
+                              ),
+                              onSubmitted: (String v) {
+                                if (v.trim().isNotEmpty) {
+                                  Navigator.of(ctx).pop(v.trim());
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: reloadCaptcha,
+                            child: Container(
+                              width: 112,
+                              height: 48,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: p.surfaceCard,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: p.divider),
+                              ),
+                              child: refreshing
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : ClipRRect(
+                                      borderRadius: BorderRadius.circular(9),
+                                      child: Image.memory(
+                                        currentBytes,
+                                        width: 110,
+                                        height: 46,
+                                        fit: BoxFit.contain,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          '看不清？轻点验证码图片即可刷新',
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.textTertiary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      FilledButton(
+                        onPressed: () {
+                          final String code = codeCtrl.text.trim();
+                          if (code.isEmpty) return;
+                          Navigator.of(ctx).pop(code);
+                        },
+                        child: const Text('提交验证码并登录'),
+                      ),
+                      const SizedBox(height: 4),
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop('__WEB__'),
+                        child: const Text('遇到滑块/短信验证？改用网页认证'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+
+    if (!mounted) return;
+    if (entered == '__WEB__') {
+      _switchToWebAuthTab();
+      return;
+    }
+    if (entered != null && entered.isNotEmpty) {
+      await _submit(verifyOnline: true, captchaCode: entered);
+    }
+  }
+
+  Future<void> _submit({
+    required bool verifyOnline,
+    String? captchaCode,
+  }) async {
     if (_submitting) return;
     setState(() {
       _submitting = true;
       _error = null;
     });
+    Uint8List? captchaImageToPrompt;
+    bool fallbackToWeb = false;
     try {
       await widget.authEngine.bindCredentials(
         studentId: _sidCtrl.text,
         password: _pwdCtrl.text,
         verifyOnline: verifyOnline,
+        captchaCode: captchaCode,
       );
       if (!mounted) return;
       _pwdCtrl.clear();
@@ -250,22 +443,19 @@ class _PortalBindPageState extends State<PortalBindPage> {
       );
     } on CampusException catch (e) {
       if (!mounted) return;
-      setState(() {
-        _error = e.message;
-        if (e.code == 'captcha_required') {
-          _modeIndex = 1;
-          _ensureWebController();
-          if (_pageCtrl.hasClients) {
-            unawaited(
-              _pageCtrl.animateToPage(
-                1,
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-              ),
-            );
-          }
+      if (e.code == 'captcha_required') {
+        final Uint8List? bytes = await widget.authEngine.fetchCasCaptchaImage();
+        if (!mounted) return;
+        if (bytes != null) {
+          captchaImageToPrompt = bytes;
+          setState(() => _error = '请输入图形验证码继续直连登录');
+        } else {
+          fallbackToWeb = true;
+          setState(() => _error = e.message);
         }
-      });
+      } else {
+        setState(() => _error = e.message);
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _error = '登录校验失败，请检查学号密码及网络后重试');
@@ -273,6 +463,13 @@ class _PortalBindPageState extends State<PortalBindPage> {
       if (mounted) {
         setState(() => _submitting = false);
       }
+    }
+
+    if (!mounted) return;
+    if (captchaImageToPrompt != null) {
+      await _showNativeCaptchaSheet(captchaImageToPrompt);
+    } else if (fallbackToWeb) {
+      _switchToWebAuthTab();
     }
   }
 
@@ -287,61 +484,137 @@ class _PortalBindPageState extends State<PortalBindPage> {
     );
   }
 
-  void _showExportPasskeySheet() {
+  Future<void> _showExportPasskeySheet() async {
     try {
-      final String token = widget.authEngine.exportPasskey();
-      showPrismSheet<void>(
+      final PortalCredential? cred = widget.authEngine.credential.value;
+      bool includeSession = cred != null && !cred.hasPassword;
+      String token = await widget.authEngine.exportPasskeyAsync(
+        includeSession: includeSession,
+      );
+      if (!mounted) return;
+      await showPrismSheet<void>(
         context: context,
         title: '导出 AHPU Next 通行密钥',
         builder: (BuildContext ctx) {
           final PrismPalette p = PrismPalette.of(ctx);
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: QrImageView(
-                    data: token,
-                    size: 196,
-                    backgroundColor: Colors.white,
-                  ),
+          bool loadingToken = false;
+          return StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setSheetState) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: p.surfaceCard,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: p.divider),
+                      ),
+                      child: loadingToken
+                          ? const SizedBox(
+                              width: 196,
+                              height: 196,
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            )
+                          : QrImageView(
+                              data: token,
+                              size: 196,
+                              backgroundColor: p.surfaceCard,
+                              eyeStyle: QrEyeStyle(
+                                eyeShape: QrEyeShape.square,
+                                color: p.textPrimary,
+                              ),
+                              dataModuleStyle: QrDataModuleStyle(
+                                dataModuleShape: QrDataModuleShape.square,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: PrismSpacing.sm),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        '附带当前登录会话票根（免风控）',
+                        style: PrismTypography.subheadline.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '开启后生成 ahpukey2，跨设备迁移至 iPhone / 新手机时优先复用已过风控的会话，仅限本人设备。',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                      value: includeSession,
+                      onChanged: (cred != null && !cred.hasPassword)
+                          ? null
+                          : (bool v) async {
+                              setSheetState(() {
+                                includeSession = v;
+                                loadingToken = true;
+                              });
+                              try {
+                                final String updated = await widget.authEngine
+                                    .exportPasskeyAsync(includeSession: v);
+                                if (!ctx.mounted) return;
+                                setSheetState(() {
+                                  token = updated;
+                                  loadingToken = false;
+                                });
+                              } catch (_) {
+                                if (!ctx.mounted) return;
+                                setSheetState(() => loadingToken = false);
+                              }
+                            },
+                    ),
+                    const SizedBox(height: PrismSpacing.xs),
+                    Text(
+                      '通行密钥采用 AES-128 加密，切勿分享给他人。',
+                      textAlign: TextAlign.center,
+                      style: PrismTypography.footnote.copyWith(
+                        color: p.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: PrismSpacing.md),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: loadingToken
+                            ? null
+                            : () async {
+                                await Clipboard.setData(
+                                  ClipboardData(text: token),
+                                );
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      token.startsWith('ahpukey2:')
+                                          ? '已复制含会话票根的通行密钥（ahpukey2）'
+                                          : '已复制通行密钥到剪贴板',
+                                    ),
+                                  ),
+                                );
+                              },
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                        label: const Text('复制加密密钥'),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: PrismSpacing.md),
-                Text(
-                  '通行密钥采用 AES-128 加密，包含你的统一门户凭据，请仅在自己的设备间转移，切勿分享给他人。',
-                  textAlign: TextAlign.center,
-                  style: PrismTypography.footnote.copyWith(
-                    color: p.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: PrismSpacing.md),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: token));
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已复制通行密钥到剪贴板')),
-                      );
-                    },
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('复制加密密钥'),
-                  ),
-                ),
-              ],
-            ),
+              );
+            },
           );
         },
       );
     } on CampusException catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(e.message)));
@@ -367,7 +640,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
                     controller: ctrl,
                     maxLines: 3,
                     decoration: const InputDecoration(
-                      hintText: '粘贴以 ahpukey1: 开头的加密密钥',
+                      hintText: '粘贴以 ahpukey1: 或 ahpukey2: 开头的加密密钥',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -413,6 +686,10 @@ class _PortalBindPageState extends State<PortalBindPage> {
         title: const Text('统一身份认证'),
         actions: <Widget>[
           if (_modeIndex == 1) ...<Widget>[
+            TextButton(
+              onPressed: _syncingWeb ? null : _toggleWebUserAgent,
+              child: Text(_useDesktopUa ? '移动版' : '桌面版'),
+            ),
             TextButton(
               onPressed: _syncingWeb ? null : _switchWebAccount,
               child: const Text('换账号'),

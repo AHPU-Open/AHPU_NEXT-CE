@@ -163,6 +163,7 @@ final class IosLiveActivityController {
 
     let payload = AhpuWidgetPayload.parse(AhpuSharedStore.loadPayload())
     let accent = payload?.accentArgb ?? 0xFF0082EF
+    let chipMode = payload?.prefs.normalizedChipDisplayMode ?? "smart"
     let now = Date()
 
     var state: AhpuLiveAttributes.ContentState?
@@ -170,7 +171,7 @@ final class IosLiveActivityController {
       state = buildRealNextPreviewState(payload: payload, now: now)
     }
     if state == nil {
-      state = buildMockPreviewState(scenario: scenario, accentArgb: accent, now: now)
+      state = buildMockPreviewState(scenario: scenario, accentArgb: accent, chipDisplayMode: chipMode, now: now)
     }
     guard let finalState = state else {
       completion(false)
@@ -213,6 +214,7 @@ final class IosLiveActivityController {
     let comps = cal.dateComponents([.hour, .minute], from: now)
     let nowMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
     let lead = max(5, min(90, payload.prefs.liveUpdatesLeadMinutes))
+    let chipMode = payload.prefs.normalizedChipDisplayMode
     let today = payload.day(for: now)
     let dayStart = cal.startOfDay(for: now)
     let weatherLine = buildWeatherLine(payload.weather)
@@ -220,10 +222,11 @@ final class IosLiveActivityController {
     // 1) 考前提醒（最高优先级）
     if payload.prefs.liveUpdatesShowExam, let today = today {
       let examLead = max(lead, 60)
-      if let exam = today.exams.first(where: { $0.startMin > nowMin && ($0.startMin - nowMin) <= examLead }) {
-        let targetDate = dayStart.addingTimeInterval(TimeInterval(exam.startMin * 60))
+      if let exam = today.exams.first(where: { $0.startMinutes > nowMin && ($0.startMinutes - nowMin) <= examLead }) {
+        let targetDate = dayStart.addingTimeInterval(TimeInterval(exam.startMinutes * 60))
         let seatPart = exam.seat.isEmpty ? "" : " · 座位 \(exam.seat)"
         let loc = exam.room.isEmpty ? "请查看考场安排" : "考场：\(exam.room)\(seatPart)"
+        let shortRoom = compactShortRoom(exam.room, fallback: String(format: "%02d:%02d", exam.startMinutes / 60, exam.startMinutes % 60))
         let state = AhpuLiveAttributes.ContentState(
           kind: "exam_upcoming",
           title: "考前 · \(exam.courseName)",
@@ -231,20 +234,23 @@ final class IosLiveActivityController {
           weatherLine: weatherLine,
           chipText: "考前",
           badgeText: exam.room.isEmpty ? "考试" : exam.room,
+          chipDisplayMode: chipMode,
+          shortRoomTime: shortRoom,
           targetEpochMs: Int64(targetDate.timeIntervalSince1970 * 1000.0),
           accentArgb: 0xFFE11D48
         )
-        return ("exam_\(today.isoDate)_\(exam.courseName)_\(exam.startMin)", state)
+        return ("exam_\(today.isoDate)_\(exam.courseName)_\(exam.startMinutes)", state)
       }
     }
 
     // 2) 课前提醒
     if let today = today {
-      if let course = today.courses.first(where: { $0.startMin > nowMin && ($0.startMin - nowMin) <= lead }) {
-        let targetDate = dayStart.addingTimeInterval(TimeInterval(course.startMin * 60))
+      if let course = today.courses.first(where: { $0.startMinutes > nowMin && ($0.startMinutes - nowMin) <= lead }) {
+        let targetDate = dayStart.addingTimeInterval(TimeInterval(course.startMinutes * 60))
         let title = course.room.isEmpty ? course.name : "\(course.room) · \(course.name)"
         let nodePart = course.nodeText.isEmpty ? "" : "（\(course.nodeText)）"
-        let startStr = String(format: "%02d:%02d", course.startMin / 60, course.startMin % 60)
+        let startStr = course.displayStartTime
+        let shortRoom = compactShortRoom(course.room, fallback: startStr)
         let state = AhpuLiveAttributes.ContentState(
           kind: "class_upcoming",
           title: title,
@@ -252,10 +258,12 @@ final class IosLiveActivityController {
           weatherLine: weatherLine,
           chipText: "课前",
           badgeText: course.room.isEmpty ? "上课" : course.room,
+          chipDisplayMode: chipMode,
+          shortRoomTime: shortRoom,
           targetEpochMs: Int64(targetDate.timeIntervalSince1970 * 1000.0),
           accentArgb: payload.accentArgb
         )
-        return ("class_\(today.isoDate)_\(course.name)_\(course.startMin)", state)
+        return ("class_\(today.isoDate)_\(course.name)_\(course.startMinutes)", state)
       }
     }
 
@@ -265,7 +273,7 @@ final class IosLiveActivityController {
       if !inQuietHours && payload.electricity.balanceYuan < payload.prefs.liveElectricityThresholdYuan {
         let balStr = String(format: "%.2f", payload.electricity.balanceYuan)
         let thrStr = String(format: "%.0f", payload.prefs.liveElectricityThresholdYuan)
-        let bld = payload.electricity.buildingName.isEmpty ? "宿舍电费不足" : "\(payload.electricity.buildingName) 电费不足"
+        let bld = payload.electricity.roomLabel.isEmpty ? "宿舍电费不足" : "\(payload.electricity.roomLabel) 电费不足"
         let state = AhpuLiveAttributes.ContentState(
           kind: "low_electricity",
           title: bld,
@@ -273,6 +281,8 @@ final class IosLiveActivityController {
           weatherLine: "请及时充值，避免宿舍断电",
           chipText: "低电费",
           badgeText: "\(balStr)元",
+          chipDisplayMode: chipMode,
+          shortRoomTime: "\(balStr)元",
           targetEpochMs: 0,
           accentArgb: 0xFFD97706
         )
@@ -293,13 +303,15 @@ final class IosLiveActivityController {
     let comps = cal.dateComponents([.hour, .minute], from: now)
     let nowMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
     let weatherLine = buildWeatherLine(payload.weather)
+    let chipMode = payload.prefs.normalizedChipDisplayMode
 
     if let today = payload.day(for: now),
-       let nextCourse = today.courses.first(where: { $0.startMin > nowMin }) {
-      let target = cal.startOfDay(for: now).addingTimeInterval(TimeInterval(nextCourse.startMin * 60))
+       let nextCourse = today.courses.first(where: { $0.startMinutes > nowMin }) {
+      let target = cal.startOfDay(for: now).addingTimeInterval(TimeInterval(nextCourse.startMinutes * 60))
       let title = nextCourse.room.isEmpty ? nextCourse.name : "\(nextCourse.room) · \(nextCourse.name)"
-      let startStr = String(format: "%02d:%02d", nextCourse.startMin / 60, nextCourse.startMin % 60)
+      let startStr = nextCourse.displayStartTime
       let nodePart = nextCourse.nodeText.isEmpty ? "" : "（\(nextCourse.nodeText)）"
+      let shortRoom = compactShortRoom(nextCourse.room, fallback: startStr)
       return AhpuLiveAttributes.ContentState(
         kind: "class_upcoming",
         title: title,
@@ -307,6 +319,8 @@ final class IosLiveActivityController {
         weatherLine: weatherLine,
         chipText: "课前",
         badgeText: nextCourse.room.isEmpty ? "下节" : nextCourse.room,
+        chipDisplayMode: chipMode,
+        shortRoomTime: shortRoom,
         targetEpochMs: Int64(target.timeIntervalSince1970 * 1000.0),
         accentArgb: payload.accentArgb
       )
@@ -315,13 +329,16 @@ final class IosLiveActivityController {
     if let nextDay = payload.nextDayWithSchedule(after: now), let first = nextDay.courses.first {
       let target = now.addingTimeInterval(15 * 60)
       let title = first.room.isEmpty ? first.name : "\(first.room) · \(first.name)"
+      let shortRoom = compactShortRoom(first.room, fallback: first.displayStartTime)
       return AhpuLiveAttributes.ContentState(
         kind: "class_upcoming",
         title: title,
-        subtitle: "\(nextDay.label) \(first.timeRange)（预览）",
+        subtitle: "\(nextDay.label) \(first.displayTimeRange)（预览）",
         weatherLine: weatherLine,
         chipText: "课前",
         badgeText: first.room.isEmpty ? nextDay.label : first.room,
+        chipDisplayMode: chipMode,
+        shortRoomTime: shortRoom,
         targetEpochMs: Int64(target.timeIntervalSince1970 * 1000.0),
         accentArgb: payload.accentArgb
       )
@@ -333,6 +350,7 @@ final class IosLiveActivityController {
   private func buildMockPreviewState(
     scenario: String,
     accentArgb: Int64,
+    chipDisplayMode: String,
     now: Date
   ) -> AhpuLiveAttributes.ContentState {
     switch scenario {
@@ -345,6 +363,8 @@ final class IosLiveActivityController {
         weatherLine: "请带好学生证与准考证",
         chipText: "考前",
         badgeText: "2教305",
+        chipDisplayMode: chipDisplayMode,
+        shortRoomTime: "2教305",
         targetEpochMs: Int64(target.timeIntervalSince1970 * 1000.0),
         accentArgb: 0xFFE11D48
       )
@@ -356,6 +376,8 @@ final class IosLiveActivityController {
         weatherLine: "请及时充值，避免宿舍断电",
         chipText: "低电费",
         badgeText: "8.5元",
+        chipDisplayMode: chipDisplayMode,
+        shortRoomTime: "8.5元",
         targetEpochMs: 0,
         accentArgb: 0xFFD97706
       )
@@ -368,10 +390,19 @@ final class IosLiveActivityController {
         weatherLine: "阴 18°C · 芜湖校本部",
         chipText: "课前",
         badgeText: "2教305",
+        chipDisplayMode: chipDisplayMode,
+        shortRoomTime: "2教305",
         targetEpochMs: Int64(target.timeIntervalSince1970 * 1000.0),
         accentArgb: accentArgb
       )
     }
+  }
+
+  private func compactShortRoom(_ room: String, fallback: String) -> String {
+    let trimmed = room.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return fallback }
+    if trimmed.count <= 6 { return trimmed }
+    return String(trimmed.prefix(6))
   }
 
   @available(iOS 16.2, *)

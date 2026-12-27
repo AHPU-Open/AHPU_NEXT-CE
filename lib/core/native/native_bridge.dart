@@ -478,6 +478,45 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  /// 通过原生通道批量向 WebView 注入完整 Cookie（iOS 支持 Secure/Domain/Path/Expires）。
+  ///
+  /// 返回 `true` 表示原生通道已接管写入；返回 `false` 时由调用方回退至 `WebViewCookieManager`。
+  Future<bool> setWebViewCookies(List<Map<String, Object?>> cookies) async {
+    if (cookies.isEmpty) return true;
+    try {
+      final bool? ok = await _channel
+          .invokeMethod<bool>(
+            'setWebViewCookies',
+            <String, Object?>{'cookies': cookies},
+          )
+          .timeout(const Duration(seconds: 6));
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } catch (error, stackTrace) {
+      _log.warning(
+        'webview.cookies_write_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    }
+  }
+
+  /// 通过原生通道清空 WebView Cookie（iOS 同步清空 `WKHTTPCookieStore` 与 `HTTPCookieStorage`）。
+  Future<bool> clearWebViewCookies() async {
+    try {
+      final bool? ok = await _channel
+          .invokeMethod<bool>('clearWebViewCookies')
+          .timeout(const Duration(seconds: 5));
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 一键请求将指定尺寸（`2x2` / `4x2` / `4x4` / `4x6`）的课表桌面小组件固定到系统桌面。
   ///
   /// 返回 `requested`（已唤起系统固定弹窗）或 `manual`（当前 ROM 需长按桌面手动添加）。
