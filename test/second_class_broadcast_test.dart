@@ -17,17 +17,14 @@ class _FakeSecondClassController extends SecondClassController {
   _FakeSecondClassController({
     super.auth,
     super.cache,
-    super.broadcastFetcher,
-    this.enrolResult = '报名成功',
   });
 
-  final String enrolResult;
   final List<String> enrolledIds = <String>[];
 
   @override
   Future<String> enrolActivity(String acid) async {
     enrolledIds.add(acid);
-    return enrolResult;
+    return '报名成功';
   }
 
   @override

@@ -24,11 +24,9 @@ class SecondClassController extends ChangeNotifier {
   SecondClassController({
     AhpuAuthEngine? auth,
     HotCache? cache,
-    @visibleForTesting
-    Future<List<SecondClassActivity>> Function()? broadcastFetcher,
+    @visibleForTesting this.broadcastFetcher,
   }) : _auth = auth ?? AhpuAuthEngine.instance,
-       _cache = cache ?? HotCache.instance,
-       _broadcastFetcher = broadcastFetcher;
+       _cache = cache ?? HotCache.instance;
 
   static final SecondClassController instance = SecondClassController();
   static final ScopedLogger _log = AppLog.logger('features.second_class');
@@ -38,7 +36,8 @@ class SecondClassController extends ChangeNotifier {
 
   final AhpuAuthEngine _auth;
   final HotCache _cache;
-  final Future<List<SecondClassActivity>> Function()? _broadcastFetcher;
+  @visibleForTesting
+  final Future<List<SecondClassActivity>> Function()? broadcastFetcher;
 
   SecondClassOverview? _overview;
   List<SecondClassActivity> _squareActivities = <SecondClassActivity>[];
@@ -328,8 +327,10 @@ class SecondClassController extends ChangeNotifier {
     _checkingBroadcast = true;
     notifyListeners();
     try {
-      final List<SecondClassActivity> fetched = _broadcastFetcher != null
-          ? await _broadcastFetcher()
+      final Future<List<SecondClassActivity>> Function()? fetcher =
+          broadcastFetcher;
+      final List<SecondClassActivity> fetched = fetcher != null
+          ? await fetcher()
           : await _fetchEligibleActivities(
               maxEnrollingPages: 2,
               minFallbackCount: 6,

@@ -57,7 +57,7 @@ class _SecondClassBroadcastSheetBody extends StatefulWidget {
 
 class _SecondClassBroadcastSheetBodyState
     extends State<_SecondClassBroadcastSheetBody> {
-  late List<SecondClassActivity> _items = List<SecondClassActivity>.from(
+  late final List<SecondClassActivity> _items = List<SecondClassActivity>.from(
     widget.activities,
   );
   final Set<String> _enrollingIds = <String>{};
