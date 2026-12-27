@@ -41,6 +41,7 @@ jobs:
           python3 tools/check_theme_guards.py
           python3 tools/inject_ios_ats.py --self-test
           python3 tools/generate_altstore_source.py --self-test
+          python3 tools/verify_ios_widget_contract.py --self-test
 
       - name: Analyze Dart code
         run: flutter analyze
@@ -186,6 +187,15 @@ jobs:
           ruby tools/patch_ios_xcodeproj.rb
           ruby tools/patch_ios_xcodeproj.rb --verify
 
+      - name: Verify iOS WidgetKit Swift <-> Dart JSON contract (real swiftc)
+        run: |
+          set -euo pipefail
+          AHPU_DUMP_WIDGET_FIXTURE_PATH="$RUNNER_TEMP/ahpu_widget_fixture.json" \
+            flutter test test/ios_platform_compat_test.dart --plain-name "widget sync payload contract"
+          python3 tools/verify_ios_widget_contract.py \
+            --fixture "$RUNNER_TEMP/ahpu_widget_fixture.json" \
+            --compile-swift
+
       - name: Inject iOS ATS cleartext exceptions (build-time only)
         run: python3 tools/inject_ios_ats.py --plist ios/Runner/Info.plist
 
@@ -288,7 +298,7 @@ jobs:
           {
             echo ""
             echo "### iOS 未签名侧载版（iOS 15.0+，灵动岛需 iOS 16.2+）"
-            echo "- **完整版（含 WidgetKit 桌面小组件 + ActivityKit 灵动岛）**：\`ahpu-next-ios-unsigned.ipa\`（$((IPA_SIZE / 1024 / 1024)) MB）"
+            echo "- **完整版（含 WidgetKit 双桌面小组件「课表 + 本周总览」与 ActivityKit 灵动岛）**：\`ahpu-next-ios-unsigned.ipa\`（$((IPA_SIZE / 1024 / 1024)) MB）"
             echo "  - SHA-256：\`${IPA_SHA256}\`"
             echo "- **精简版（无扩展目标，适配 LiveContainer / 免费账号 App ID 紧张场景）**：\`ahpu-next-ios-lite-unsigned.ipa\`"
             echo "  - SHA-256：\`${LITE_IPA_SHA256}\`"

@@ -77,9 +77,12 @@
 ## 下载与安装
 
 - **Android 正式版下载**：前往 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest) 获取最新 `app-release.apk`（Android 7.0+，`arm64-v8a`）。
-- **iOS 未签名侧载版（iOS 15.0+）**：前往 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest) 获取 `ahpu-next-ios-unsigned.ipa`，或通过 **SideStore / SideInstaller / Sideloadly / TrollStore** 安装更新，详见 **[iOS 安装与无设备云测指南](docs/IOS_INSTALL_GUIDE.md)**（内置 SideStore 国内加速源与防钓鱼安全指引）。
+- **iOS 正式版下载（iOS 15.0+，未签名侧载双版本）**：前往 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest) 获取：
+  - **完整版** `ahpu-next-ios-unsigned.ipa`（含 WidgetKit 双桌面小组件 + ActivityKit 灵动岛，推荐 SideStore / SideInstaller / Sideloadly / TrollStore 独立安装）；
+  - **精简版** `ahpu-next-ios-lite-unsigned.ipa`（移除扩展目标，专为 LiveContainer / 免费账号 App ID 紧张场景准备）；
   - SideStore 国内加速源：`https://fastly.jsdelivr.net/gh/goesblank/AHPU_NEXT@release-meta/altstore-source-cn.json`
   - SideStore 官方直连源：`https://cdn.jsdelivr.net/gh/goesblank/AHPU_NEXT@release-meta/altstore-source.json`
+  - 完整侧载、小组件/灵动岛配置与 `ahpukey2:` 免风控迁号教程见 **[iOS 安装与使用全指南](docs/IOS_INSTALL_GUIDE.md)**。
 - **应用内国内多源加速更新**：Android 端支持「我的 → 关于 → 检查更新」与通知栏后台下载、跨多版本直达最新正式版及强制 SHA-256 校验；iOS 端自动展示 IPA 校验信息，支持跳转官方 SideInstaller 一键安装与一键复制 SideStore 国内订阅源。
 - **永久统一签名（Android）**：正式版始终使用同一独立 RSA-2048 Release 签名密钥构建，跨版本升级直接覆盖安装，完整保留本机登录状态、缓存与已安装皮肤。
 
@@ -90,12 +93,13 @@
 | 模块 | 能力亮点 |
 | :--- | :--- |
 | **全站皮肤引擎与在线皮肤广场** | 100% 页面覆盖 `PrismPageScaffold` 透明穿透；支持在线社区皮肤广场（多源加速 + SHA-256 校验）、手机端 DIY 皮肤工坊（相册选图、壁纸自动取色、克隆二创、导出 `.ahputheme`）、零存储权限 SAF 导入、QQ/微信直接打开导入、纯黑 OLED、悬浮导航坞耳廓及 **8 款桌面图标原地无损切换**。 |
-| **课表实况通知（Live Capsule v2）** | 严格遵循 Android 标准通知规范的统一 5 态引擎（考试中 / 上课中 / 考前 / 课前连堂 / 低电费预警）：支持 **7 天离线预生成日程**、自适应刷新节拍、智能胶囊文案（智能 / 倒计时 / 教室时间）、夜间静默防打扰与操控台真机预览；Android 16+ 自动晋升原生状态栏胶囊，Android 7–15 无缝降级置顶倒计时卡。 |
+| **双端灵动岛与课表实况通知** | 极简无进度条三态设计（课前提醒 / 考前提醒 / 低电费预警，开课到点自动收起）：**Android 16+** 自动晋升原生状态栏胶囊（Android 7–15 降级置顶卡，7 天离线队列 + 夜间免打扰）；**iOS 16.2+** 原生 ActivityKit 灵动岛与锁屏实时活动（零后台服务器实时走秒 + 3 种短文案模式），双端均支持 30 秒真实下节课预览。 |
 | **12 节次周课表 · 好友空课 · 海报导出** | 流畅 12 节周视图、4 列切周网格、多学期切换、手动增改/单周删课、整天调课、官方课表无损恢复与 JSON/ICS 导入导出；支持 **情侣/好友课表导入与共同空课同屏比对**、**高清周课表海报一键导出**。 |
-| **课程作业 DDL 与考试倒计时墙** | 按课程维护作业/实验截止日期（DDL）与完成归档；考试倒计时墙一键打通 **首页今日/明日课表**、**考前 ±30 分钟天气提醒**、**4 尺寸 Android 桌面小组件**、**原生考前/次日闹钟**、**`.ics` 日历导出** 与 **校历考标**。 |
+| **课程作业 DDL 与考试倒计时墙** | 按课程维护作业/实验截止日期（DDL）与完成归档；考试倒计时墙一键打通 **首页今日/明日课表**、**考前 ±30 分钟天气提醒**、**Android/iOS 双端桌面小组件**、**原生考前/次日提醒**、**`.ics` 日历导出** 与 **校历考标**。 |
 | **本学期学业与生活报告** | 纯本地聚合课表、学业、第二课堂与宿舍电费数据，4 页流畅滑动卡片展示早八次数、最忙星期、常驻教学楼 Top 3、最长连续节次、最高分课程与五育优势维度；内置数据驱动 **校园人格徽章引擎**（早八战神、满绩领跑者、五育六边形战士等），支持 **3× 高清垂直长图海报一键分享**。 |
 | **学业概览 · 新成绩 diff · 4.0 绩点沙盘** | 培养方案学分波浪进度、全/分学期丝滑跟手切换、历年绩点趋势图与检索排序；自动检测 **新出分课程差异提示**，内置 **安工程官方 4.0 绩点沙盘（11 档分段）** 模拟测算目标成绩与跨档提分提示；教务限流时自动保护已有成绩缓存不归零。 |
-| **Android Bento 桌面小组件** | 原生 Jetpack Glance 4 尺寸（`2×2` / `4×2` / `4×4` / `4×6`），多套 Bento 布局、独立明暗与不透明度、课表/考试/天气联动，并支持将当前皮肤壁纸（限幅压缩防超 Binder 上限）与角标贴纸实时同步至桌面。 |
+| **Android / iOS 双端 Bento 桌面小组件** | **Android** 原生 Jetpack Glance 四尺寸（`2×2` / `4×2` / `4×4` / `4×6`）与 **iOS** 原生 WidgetKit 双小组件（**「AHPU Next 课表」** 2×2 双风格 / 4×2 & 4×4 三布局 + **「AHPU Next 本周总览」** Bento 日程条 / 彩色周网格，共享单扩展零额外 App ID），均支持独立明暗与透明度、皮肤壁纸/贴纸同步与下课按分翻页。 |
+| **三路径加固统一认证与免风控迁号** | 账密 AES-128 直连 + **原生图形验证码弹窗**（普通验证码免跳网页）+ 加固版网页认证（iOS 原生 `WKHTTPCookieStore` 双向同步、退避轮询与移动/桌面 UA 切换）+ **通行密钥 `ahpukey2:`**（可选附带 `CASTGC` 票根供 Android ↔ iPhone 一键免风控迁号）。 |
 | **第二课堂（全原生）** | 德智体美劳五育学时总览与毕业/各学年双预警核算、双路并行全字段活动搜索、活动报名/退报/收藏/评价、全名单签到检索与课表轻量钉选。 |
 | **NMC 融合天气与宿舍电费** | 中国气象局中央气象台芜湖实况站 + Open-Meteo 逐小时趋势双源融合（双校区固定坐标**全程零定位权限**），课前/考前 ±30 分钟智能提示；宿舍电费实时余额（元）与 7/30 天消耗趋势。 |
 | **校历、作息与校园工具箱** | 完整官方校历与分钟级实时作息跟进（上课中/预备铃/课间/午休进度条）、双校区高清离线手绘地图、公告关键词订阅、图书馆 OPAC、座位预约、学习通作业移动端适配与体测成绩双通道直达。 |
