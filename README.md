@@ -1,26 +1,37 @@
 <div align="center">
 
-# AHPU Next
+# AHPU Next CE
 
-**安徽工程大学第三方开源原生校园客户端（Flutter + Android Jetpack Glance + iOS Swift）**
+**安徽工程大学第三方开源原生校园客户端 · 社区维护版（基于 `goesblank/AHPU_NEXT` 共建）**
 
-零第三方中转服务器 · 凭据仅存本机 · 零定位零相机权限 · 校内外无感自动切换 · 100% 全站皮肤引擎
+与本体同机共存 · 实验特性抢先孵化 · 零第三方中转 · 凭据仅存本机 · 零定位零相机权限 · 100% 全站皮肤引擎
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/goesblank/AHPU_NEXT?label=Release&color=0082EF)](https://github.com/goesblank/AHPU_NEXT/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/goesblank/AHPU_NEXT/actions/workflows/ci.yml)
-[![Discussions](https://img.shields.io/github/discussions/goesblank/AHPU_NEXT?label=Discussions&color=7C3AED)](https://github.com/goesblank/AHPU_NEXT/discussions)
-[![QQ Group](https://img.shields.io/badge/QQ%20群-190749704-12B7F5)](https://github.com/goesblank/AHPU_NEXT#qq-%E4%BA%A4%E6%B5%81%E7%BE%A4)
-[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20(Beta)-10B981)](https://github.com/goesblank/AHPU_NEXT/releases)
+[![CE Release](https://img.shields.io/github/v/release/AHPU-Open/AHPU_NEXT-CE?label=CE%20Release&color=0082EF)](https://github.com/AHPU-Open/AHPU_NEXT-CE/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflows/ci.yml/badge.svg?branch=main&repo=AHPU-Open/AHPU_NEXT-CE)](https://github.com/AHPU-Open/AHPU_NEXT-CE/actions/workflows/ci.yml)
+[![Upstream](https://img.shields.io/badge/Upstream-goesblank%2FAHPU__NEXT-7C3AED)](https://github.com/goesblank/AHPU_NEXT)
+[![QQ Group](https://img.shields.io/badge/QQ%20群-190749704-12B7F5)](https://github.com/AHPU-Open/AHPU_NEXT-CE#qq-%E4%BA%A4%E6%B5%81%E7%BE%A4)
+[![Platform](https://img.shields.io/badge/Platform-Android%20(CE)-10B981)](https://github.com/AHPU-Open/AHPU_NEXT-CE/releases)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47.4-02569B)](https://flutter.dev)
 
 </div>
 
-> **非官方声明**：本项目为学生/个人独立开发并依据 **GNU GPL v3.0** 协议开源的第三方校园客户端，**非安徽工程大学官方出品**，仅用于便捷查询本人校园信息。所有业务请求均由设备直连学校官方服务或校园 WebVPN 网关，不经过任何第三方中转服务器。
+> **非官方声明**：本项目为 **AHPU-Open 社区维护版（CE）**，基于 [`goesblank/AHPU_NEXT`](https://github.com/goesblank/AHPU_NEXT) 依据 **GNU GPL v3.0** 协议开源共建，**非安徽工程大学官方出品**，仅用于便捷查询本人校园信息。所有业务请求均由设备直连学校官方服务或校园 WebVPN 网关，不经过任何第三方中转服务器。
 
 ---
 
-## v0.2.0 里程碑亮点
+## CE v0.3.1 社区版亮点（抢先体验）
+
+- **二课可报名活动系统通知提醒与一键报名**：
+  - 接入 Android 原生高优先级通知通道（`二课可报名活动提醒`，`IMPORTANCE_HIGH` 横幅弹出，多条自动 `InboxStyle` 折叠展示），支持冷启动、首次绑定、切回前台及前台每 30 分钟静默探测；
+  - 对齐活动广场「可报名」筛选口径，内置 **30 分钟冷却节流**、**按学号隔离的已读去重（上限 200 条）** 与 **今日不再提示**，未授通知权限时平滑回落至应用内 Prism 底部弹窗；
+  - 点击系统通知直接跳转「第二课堂 → 活动广场（可报名）」并展开活动清单，支持进详情页与**弹窗内一键报名**（需材料活动自动引导至详情页）；在「我的 → 二课可报名活动通知提醒」与第二课堂顶栏均支持点击立即检测并发送系统通知。
+- **社区版独立包名与独立发布链路**：
+  - 使用独立包名 `com.goesblank.ahpu_next.ce` 与社区版独立正式签名，可与本体 `AHPU Next` 同机共存、独立检查应用内更新；CI 与 Release 默认聚焦 Android 端验证与构建（详见 [社区版开发指南](docs/CE_OVERVIEW.md)）。
+
+---
+
+## v0.2.0 – v0.3.0 上游核心里程碑亮点
 
 - **100% 全覆盖 `.ahputheme` 皮肤引擎 + 在线皮肤广场 + DIY / AI 制皮**：全站页面统一迁入 `PrismPageScaffold` 防覆盖容器，支持在线社区皮肤广场（多源加速镜像 + SHA-256 强制校验）、手机端 DIY 皮肤工坊（自动取色 / 一键克隆 / 实时预览）、AI 协作制皮手册（[AI_SKIN_PROMPT.md](docs/AI_SKIN_PROMPT.md)）、零存储权限 SAF 导入与 QQ/微信直达导入，壁纸与贴纸同步延伸至 4 尺寸桌面小组件与 Android 16 实况通知。
 - **深度重构的课表实况通知（Live Capsule v2）**：支持 **7 天离线课表与考试队列**、自适应刷新节拍、课间无缝连堂衔接、三种状态栏胶囊模式（智能 / 倒计时 / 教室时间）、低电费**夜间静默免打扰**与全新实况操控台；Android 16+ 自动晋升状态栏原生胶囊，Android 7–15 无缝降级置顶倒计时卡。
@@ -76,15 +87,10 @@
 
 ## 下载与安装
 
-- **Android 正式版下载**：前往 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest) 获取最新 `app-release.apk`（Android 7.0+，`arm64-v8a`）。
-- **iOS 正式版下载（iOS 15.0+，未签名侧载双版本）**：前往 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest) 获取：
-  - **完整版** `ahpu-next-ios-unsigned.ipa`（含 WidgetKit 双桌面小组件 + ActivityKit 灵动岛，推荐 SideStore / SideInstaller / Sideloadly / TrollStore 独立安装）；
-  - **精简版** `ahpu-next-ios-lite-unsigned.ipa`（移除扩展目标，专为 LiveContainer / 免费账号 App ID 紧张场景准备）；
-  - SideStore 国内加速源：`https://fastly.jsdelivr.net/gh/goesblank/AHPU_NEXT@release-meta/altstore-source-cn.json`
-  - SideStore 官方直连源：`https://cdn.jsdelivr.net/gh/goesblank/AHPU_NEXT@release-meta/altstore-source.json`
-  - 完整侧载、小组件/灵动岛配置与 `ahpukey2:` 免风控迁号教程见 **[iOS 安装与使用全指南](docs/IOS_INSTALL_GUIDE.md)**。
-- **应用内国内多源加速更新**：Android 端支持「我的 → 关于 → 检查更新」与通知栏后台下载、跨多版本直达最新正式版及强制 SHA-256 校验；iOS 端自动展示 IPA 校验信息，支持跳转官方 SideInstaller 一键安装与一键复制 SideStore 国内订阅源。
-- **永久统一签名（Android）**：正式版始终使用同一独立 RSA-2048 Release 签名密钥构建，跨版本升级直接覆盖安装，完整保留本机登录状态、缓存与已安装皮肤。
+- **Android 社区版（CE）正式下载**：前往 [CE GitHub Releases](https://github.com/AHPU-Open/AHPU_NEXT-CE/releases/latest) 获取最新 `app-release.apk`（Android 7.0+，`arm64-v8a`，独立包名 `com.goesblank.ahpu_next.ce`，**与本体同机共存**）。
+- **应用内国内多源加速更新**：支持「我的 → 关于 → 检查更新」与通知栏后台下载，直连 CE 独立更新源（`AHPU-Open/AHPU_NEXT-CE@release-meta/latest.json`）并强制 64 位 SHA-256 校验。
+- **永久统一签名（CE Android）**：社区版正式包始终使用同一套社区版独立 RSA-2048 Release 签名密钥构建，跨版本升级直接覆盖安装，完整保留本机登录状态、缓存与已安装皮肤。
+- **如需本体稳定版或 iOS 侧载版**：请前往上游本体仓库 [goesblank/AHPU_NEXT Releases](https://github.com/goesblank/AHPU_NEXT/releases/latest)（iOS 侧载与小组件教程见 [iOS 安装与使用全指南](docs/IOS_INSTALL_GUIDE.md)）。
 
 ### 本体与社区版（CE）双轨生态
 
@@ -92,8 +98,8 @@
 
 | 版本 | 仓库 | 定位与特点 | 共存能力 |
 | :--- | :--- | :--- | :--- |
-| **本体（Official）** | [`goesblank/AHPU_NEXT`](https://github.com/goesblank/AHPU_NEXT)（当前仓库） | 稳定、克制、高频校园刚需，保持官方独家签名 | `com.goesblank.ahpu_next` / `com.goesblank.ahpu-next` |
-| **社区版（CE）** | [`AHPU-Open/AHPU_NEXT-CE`](https://github.com/AHPU-Open/AHPU_NEXT-CE) | 开放开源社区共同维护，孵化实验性功能与魔改特性，定期同步本体并反哺精品 PR | `com.goesblank.ahpu_next.ce` / `com.goesblank.ahpu-next.ce`（**与本体完美同机共存**） |
+| **社区版（CE）** | [`AHPU-Open/AHPU_NEXT-CE`](https://github.com/AHPU-Open/AHPU_NEXT-CE)（当前仓库） | 开放开源社区共同维护，孵化实验性功能与魔改特性（如二课可报名活动通知提醒），定期同步本体并反哺精品 PR | `com.goesblank.ahpu_next.ce`（**与本体完美同机共存**） |
+| **本体（Official）** | [`goesblank/AHPU_NEXT`](https://github.com/goesblank/AHPU_NEXT) | 稳定、克制、高频校园刚需，保持官方独家签名与 Android/iOS 双端发布 | `com.goesblank.ahpu_next` / `com.goesblank.ahpu-next` |
 
 ---
 
@@ -109,7 +115,7 @@
 | **学业概览 · 新成绩 diff · 4.0 绩点沙盘** | 培养方案学分波浪进度、全/分学期丝滑跟手切换、历年绩点趋势图与检索排序；自动检测 **新出分课程差异提示**，内置 **安工程官方 4.0 绩点沙盘（11 档分段）** 模拟测算目标成绩与跨档提分提示；教务限流时自动保护已有成绩缓存不归零。 |
 | **Android / iOS 双端 Bento 桌面小组件** | **Android** 原生 Jetpack Glance 四尺寸（`2×2` / `4×2` / `4×4` / `4×6`）与 **iOS** 原生 WidgetKit 双小组件（**「AHPU Next 课表」** 2×2 双风格 / 4×2 & 4×4 三布局 + **「AHPU Next 本周总览」** Bento 日程条 / 彩色周网格，共享单扩展零额外 App ID），均支持独立明暗与透明度、皮肤壁纸/贴纸同步与下课按分翻页。 |
 | **三路径加固统一认证与免风控迁号** | 账密 AES-128 直连 + **原生图形验证码弹窗**（普通验证码免跳网页）+ 加固版网页认证（iOS 原生 `WKHTTPCookieStore` 双向同步、退避轮询与移动/桌面 UA 切换）+ **通行密钥 `ahpukey2:`**（可选附带 `CASTGC` 票根供 Android ↔ iPhone 一键免风控迁号）。 |
-| **第二课堂（全原生）** | 德智体美劳五育学时总览与毕业/各学年双预警核算、双路并行全字段活动搜索、活动报名/退报/收藏/评价、全名单签到检索与课表轻量钉选。 |
+| **第二课堂（全原生 · CE 通知增强）** | 德智体美劳五育学时总览与毕业/各学年双预警核算、双路并行全字段活动搜索、活动报名/退报/收藏/评价、全名单签到检索、课表轻量钉选；**CE 新增可报名活动高优先级系统通知提醒（点击直达、30 分钟冷却去重、今日不再提示与弹窗内一键报名）**。 |
 | **NMC 融合天气与宿舍电费** | 中国气象局中央气象台芜湖实况站 + Open-Meteo 逐小时趋势双源融合（双校区固定坐标**全程零定位权限**），课前/考前 ±30 分钟智能提示；宿舍电费实时余额（元）与 7/30 天消耗趋势。 |
 | **校历、作息与校园工具箱** | 完整官方校历与分钟级实时作息跟进（上课中/预备铃/课间/午休进度条）、双校区高清离线手绘地图、公告关键词订阅、图书馆 OPAC、座位预约、学习通作业移动端适配与体测成绩双通道直达。 |
 
@@ -130,6 +136,7 @@
 
 | 文档 | 说明 |
 | :--- | :--- |
+| [社区版（CE）开发与共建指南](docs/CE_OVERVIEW.md) | CE 定位、已孵化特性清单、同机共存构建变量与发版说明 |
 | [iOS 版安装、侧载更新与云测指南](docs/IOS_INSTALL_GUIDE.md) | SideStore / SideInstaller 分流、国内双源、LiveContainer 限制与开源云真机申请 |
 | [开发者 5 分钟架构导览](docs/ARCHITECTURE.md) | 整体三层依赖边界、目录速查与离线单测说明 |
 | [跨会话项目交接与踩坑指南](docs/PROJECT_HANDOFF.md) | `v0.2.0` 全景架构快照、Dart/Android 关键避坑清单、CI/发版链路与下阶段规划 |

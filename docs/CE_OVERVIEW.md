@@ -11,6 +11,14 @@
 
 ---
 
+## CE 已孵化特色功能清单
+
+| 版本 | 功能特性 | 说明 |
+| :--- | :--- | :--- |
+| **v0.3.1** | **第二课堂可报名活动系统通知提醒与播报** | 新增 Android 原生高优先级通知通道「二课可报名活动提醒」（`IMPORTANCE_HIGH`，支持多条 `InboxStyle` 折叠展示），冷启动/首次绑定/切回前台/前台定时静默检测可报名新活动，内置 30 分钟冷却、按学号隔离去重（200 条上限）、今日不再提示与无权限应用内 Prism 弹层回落；点击通知直达二课「活动广场 → 可报名」并展开一键报名清单；支持在「我的 → 二课可报名活动通知提醒」与第二课堂顶栏一键手动测试。 |
+
+---
+
 ## 双端完美同机共存（不覆盖本体）
 
 社区版全部通过**编译期构建变量**注入独立标识，不破坏与上游本体的代码同步：
@@ -38,11 +46,12 @@ flutter build apk --debug --target-platform android-arm64 \
   --dart-define=APP_REPO_NAME=AHPU_NEXT-CE
 ```
 
-> 推送到本仓库的 PR 与 `main` 分支会自动读取已配置好的仓库 Actions Variables，产出完整的 CE 双端测试包（无需本地配置任何密钥）。
+> 推送到本仓库的 PR 与 `main` 分支会自动读取已配置好的仓库 Actions Variables，默认产出 Android CE 调试包（无需本地配置任何密钥）。
 
 ---
 
 ## 同步上游本体与发版说明
 
 - **自动同步**：仓库已配置 `.github/workflows/sync-upstream.yml`，每周一自动对比 `goesblank/AHPU_NEXT:main` 并创建同步 PR（也可在 Actions 页面手动点击 `Run workflow` 立即同步）；
-- **社区版正式签名**：如需在 CE 仓库发布正式签名版 Android APK，请在 `Settings → Environments → release` 中配置一套**社区版独立的 Android Keystore**（`SIGNING_KEY_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`），并开启 Org Owner 审批门控。
+- **Android 优先构建策略**：CE 的 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 默认跳过 iOS 构建作业（聚焦 Android 端快速验证与发布）；如后续需要在 CE 开启 iOS 构建，只需在仓库 Actions Variables 中设置 `ENABLE_IOS_CI=true`；
+- **社区版正式签名**：已在 `Settings → Environments → release` 配置社区版独立的 Android Keystore Secrets（`SIGNING_KEY_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`），推送 `v*.*.*` Tag 即自动完成正式签名打包、R8/DEX 校验、GitHub Release 发布与 `release-meta/latest.json` 同步。
