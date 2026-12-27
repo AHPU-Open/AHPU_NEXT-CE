@@ -290,10 +290,15 @@ jobs:
           APP_AUTHOR: ${{ vars.APP_AUTHOR || 'GoesBlank' }}
         run: |
           set -euo pipefail
-          APK_PATH="release-artifacts/release-android-apk/app-release.apk"
-          IPA_PATH="release-artifacts/release-ios-ipa/ahpu-next-ios-unsigned.ipa"
-          LITE_IPA_PATH="release-artifacts/release-ios-ipa/ahpu-next-ios-lite-unsigned.ipa"
-          test -f "$APK_PATH"
+          ls -laR release-artifacts || true
+          APK_PATH="$(find release-artifacts -type f -name '*.apk' | head -n 1 || true)"
+          IPA_PATH="$(find release-artifacts -type f -name 'ahpu-next-ios-unsigned.ipa' | head -n 1 || true)"
+          LITE_IPA_PATH="$(find release-artifacts -type f -name 'ahpu-next-ios-lite-unsigned.ipa' | head -n 1 || true)"
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "::error::Could not locate downloaded Release APK under release-artifacts/"
+            exit 1
+          fi
+          echo "Resolved APK_PATH=$APK_PATH"
 
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           APK_SIZE=$(stat -c%s "$APK_PATH")
@@ -302,7 +307,7 @@ jobs:
           HAS_IOS=0
           IPA_SHA256=""
           IPA_SIZE=0
-          if [ -f "$IPA_PATH" ]; then
+          if [ -n "$IPA_PATH" ] && [ -f "$IPA_PATH" ]; then
             HAS_IOS=1
             IPA_SHA256=$(sha256sum "$IPA_PATH" | awk '{print $1}')
             IPA_SIZE=$(stat -c%s "$IPA_PATH")
@@ -411,9 +416,15 @@ jobs:
           cp latest.json release-upload/latest.json
           if [ "$HAS_IOS" = "1" ]; then
             cp "$IPA_PATH" release-upload/ahpu-next-ios-unsigned.ipa
-            [ -f "$LITE_IPA_PATH" ] && cp "$LITE_IPA_PATH" release-upload/ahpu-next-ios-lite-unsigned.ipa
-            [ -f altstore-source.json ] && cp altstore-source.json release-upload/altstore-source.json
-            [ -f altstore-source-cn.json ] && cp altstore-source-cn.json release-upload/altstore-source-cn.json
+            if [ -n "$LITE_IPA_PATH" ] && [ -f "$LITE_IPA_PATH" ]; then
+              cp "$LITE_IPA_PATH" release-upload/ahpu-next-ios-lite-unsigned.ipa
+            fi
+            if [ -f altstore-source.json ]; then
+              cp altstore-source.json release-upload/altstore-source.json
+            fi
+            if [ -f altstore-source-cn.json ]; then
+              cp altstore-source-cn.json release-upload/altstore-source-cn.json
+            fi
           fi
 
       - name: Publish GitHub Release
