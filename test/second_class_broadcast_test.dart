@@ -139,7 +139,7 @@ void main() {
           );
       expect(
         selected.map((SecondClassActivity a) => a.id).toList(),
-        <String>['ACT_NEW', 'ACT_OLD'],
+        <String>['ACT_NEW', 'ACT_OLD', 'ACT_NOT_STARTED'],
       );
 
       final List<SecondClassActivity> forced =
@@ -154,6 +154,79 @@ void main() {
         forced.map((SecondClassActivity a) => a.id).toList(),
         <String>['ACT_SEEN', 'ACT_NEW'],
       );
+    });
+
+    test('builds single and multi-item notification payloads accurately', () {
+      final single = SecondClassController.buildBroadcastNotificationPayload(
+        <SecondClassActivity>[
+          _makeAct(id: 'N1', title: '开源社区宣讲会', hoursText: '2'),
+        ],
+        now: now,
+      );
+      expect(single.title, '二课新活动可报名');
+      expect(single.body, contains('开源社区宣讲会'));
+      expect(single.body, contains('智育'));
+
+      final multi = SecondClassController.buildBroadcastNotificationPayload(
+        <SecondClassActivity>[
+          _makeAct(id: 'N1', title: '开源社区宣讲会', hoursText: '2'),
+          _makeAct(
+            id: 'N2',
+            title: '志愿服务实践',
+            categoryName: '劳育',
+            hoursText: '3',
+          ),
+        ],
+        now: now,
+      );
+      expect(multi.title, '发现 2 项二课可报名新活动');
+      expect(multi.lines.length, 2);
+      expect(multi.lines.first, contains('开源社区宣讲会'));
+      expect(multi.lines.last, contains('志愿服务实践'));
+    });
+
+    test('checkAndNotifyBroadcastActivities marks seen only when notification succeeds', () async {
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(vault: SecureVault.inMemory());
+      auth.credential.value = const PortalCredential(
+        studentId: '202512340001',
+        password: 'demo',
+      );
+      bool allowNotify = false;
+      final List<String> sentTitles = <String>[];
+
+      final SecondClassController ctrl = SecondClassController(
+        auth: auth,
+        cache: cache,
+        broadcastFetcher: () async => <SecondClassActivity>[
+          _makeAct(id: 'NOTIF_1', title: '智能机器人沙龙'),
+        ],
+        broadcastNotifier: ({
+          required String title,
+          required String body,
+          List<String> lines = const <String>[],
+          String summary = '',
+        }) async {
+          sentTitles.add(title);
+          return allowNotify;
+        },
+      );
+
+      // 通知权限未开（返回 false）时不吞掉未读状态
+      final failedRes = await ctrl.checkAndNotifyBroadcastActivities(now: now);
+      expect(failedRes.activities.length, 1);
+      expect(failedRes.notified, isFalse);
+      expect(ctrl.broadcastState.seenActivityIds, isEmpty);
+
+      // 通知发送成功后再记为已读
+      allowNotify = true;
+      final okRes = await ctrl.checkAndNotifyBroadcastActivities(
+        now: now.add(const Duration(minutes: 40)),
+      );
+      expect(okRes.activities.length, 1);
+      expect(okRes.notified, isTrue);
+      expect(sentTitles.last, '二课新活动可报名');
+      expect(ctrl.broadcastState.seenActivityIds, <String>['NOTIF_1']);
     });
   });
 
@@ -410,7 +483,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final Finder tile = find.text('二课可报名活动主动播报');
+      final Finder tile = find.text('二课可报名活动通知提醒');
       expect(tile, findsOneWidget);
       expect(scCtrl.broadcastSettings.enabled, isTrue);
 

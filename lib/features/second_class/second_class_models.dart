@@ -683,6 +683,14 @@ class SecondClassActivity {
     return true;
   }
 
+  /// 当前活动符合资格但报名窗口尚未开启（适合提前播报「即将开放报名」）。
+  bool isEnrolUpcomingAt([DateTime? now]) {
+    final DateTime clock = now ?? DateTime.now();
+    if (!isEligibleAt(clock)) return false;
+    final DateTime? es = enrolStartDateTime;
+    return es != null && clock.isBefore(es);
+  }
+
   bool get showGradePublicity =>
       activityFormCode == null || activityFormCode != 0;
 

@@ -799,4 +799,31 @@ class NativeBridge {
       return false;
     }
   }
+
+  /// 弹出 Android 高优先级系统通知提醒二课最新可报名活动（支持横幅弹窗与点击直达二课可报名页）。
+  Future<bool> showSecondClassNotification({
+    required String title,
+    required String body,
+    List<String> lines = const <String>[],
+    String summary = '',
+    int notificationId = 62001,
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'showSecondClassNotification',
+            <String, Object?>{
+              'title': title,
+              'body': body,
+              'lines': lines,
+              'summary': summary,
+              'notificationId': notificationId,
+            },
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

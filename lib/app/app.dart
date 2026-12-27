@@ -14,6 +14,7 @@ import '../features/bulletin/bulletin_controller.dart';
 import '../features/electricity/electricity_controller.dart';
 import '../features/library/library_controller.dart';
 import '../features/second_class/second_class_controller.dart';
+import '../features/second_class/second_class_models.dart';
 import '../features/timetable/timetable_controller.dart';
 import '../features/weather/weather_controller.dart';
 import 'router.dart';
@@ -74,6 +75,8 @@ class _AhpuNextAppState extends State<AhpuNextApp>
   late final LibraryController _libraryController;
   late final GoRouter _router;
   Timer? _widgetSyncTimer;
+  Timer? _broadcastInitTimer;
+  Timer? _broadcastPollTimer;
   int _initialSyncGen = 0;
   String? _lastBoundStudentId;
 
@@ -148,8 +151,52 @@ class _AhpuNextAppState extends State<AhpuNextApp>
         unawaited(_consumeInitialNativeRoute());
         if (_authEngine.credential.value != null) {
           _triggerStaggeredInitialSync(forceAcademic: false);
+          _scheduleStartupBroadcastCheck();
         }
+        _startBroadcastPollTimer();
       });
+    }
+  }
+
+  void _scheduleStartupBroadcastCheck() {
+    _broadcastInitTimer?.cancel();
+    _broadcastInitTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted && _authEngine.credential.value != null) {
+        unawaited(_checkSecondClassBroadcast(requestPermission: true));
+      }
+    });
+  }
+
+  void _startBroadcastPollTimer() {
+    if (!widget.autoRefreshWeather) return;
+    _broadcastPollTimer?.cancel();
+    _broadcastPollTimer = Timer.periodic(const Duration(minutes: 30), (_) {
+      if (mounted && _authEngine.credential.value != null) {
+        unawaited(_checkSecondClassBroadcast(requestPermission: false));
+      }
+    });
+  }
+
+  void _stopBroadcastPollTimer() {
+    _broadcastPollTimer?.cancel();
+    _broadcastPollTimer = null;
+  }
+
+  Future<void> _checkSecondClassBroadcast({
+    required bool requestPermission,
+  }) async {
+    if (!mounted ||
+        !widget.autoRefreshWeather ||
+        _authEngine.credential.value == null) {
+      return;
+    }
+    final ({List<SecondClassActivity> activities, bool notified}) res =
+        await _secondClassController.checkAndNotifyBroadcastActivities(
+          requestPermission: requestPermission,
+        );
+    if (!mounted) return;
+    if (res.activities.isNotEmpty && !res.notified) {
+      _secondClassController.setPendingFallbackBroadcast(res.activities);
     }
   }
 
@@ -193,15 +240,19 @@ class _AhpuNextAppState extends State<AhpuNextApp>
       '/apps/timetable',
       '/apps/exams',
       '/apps/electricity',
+      '/apps/second-class',
     };
     if (!mounted || !allowed.contains(route)) return;
+    final String target = route == '/apps/second-class'
+        ? '/apps/second-class?tab=square&channel=eligible&broadcast=1'
+        : route;
     final String currentPath =
         _router.routerDelegate.currentConfiguration.uri.path;
-    if (currentPath == route) return;
+    if (currentPath == route && route != '/apps/second-class') return;
     if (currentPath == '/') {
-      unawaited(_router.push(route));
+      unawaited(_router.push(target));
     } else {
-      unawaited(_router.pushReplacement(route));
+      unawaited(_router.pushReplacement(target));
     }
   }
 
@@ -210,9 +261,13 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     if (sid != null && sid != _lastBoundStudentId) {
       _lastBoundStudentId = sid;
       _triggerStaggeredInitialSync(forceAcademic: true);
+      if (widget.autoRefreshWeather) {
+        _scheduleStartupBroadcastCheck();
+      }
     } else if (sid == null) {
       _lastBoundStudentId = null;
       _initialSyncGen++;
+      _broadcastInitTimer?.cancel();
     }
   }
 
@@ -283,10 +338,15 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     if (state == AppLifecycleState.resumed && widget.autoRefreshWeather) {
       unawaited(_weatherController.refresh());
       _syncWidgetsNow();
+      _startBroadcastPollTimer();
+      if (_authEngine.credential.value != null) {
+        unawaited(_checkSecondClassBroadcast(requestPermission: false));
+      }
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
       // 上划回桌面看小组件瞬间立刻刷盘并触发 WidgetCenter.reloadAllTimelines
       _syncWidgetsNow();
+      _stopBroadcastPollTimer();
     }
   }
 
@@ -294,6 +354,8 @@ class _AhpuNextAppState extends State<AhpuNextApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _widgetSyncTimer?.cancel();
+    _broadcastInitTimer?.cancel();
+    _stopBroadcastPollTimer();
     _initialSyncGen++;
     NativeBridge.instance.setRouteHandler(null);
     NativeBridge.instance.setSkinImportHandler(null);

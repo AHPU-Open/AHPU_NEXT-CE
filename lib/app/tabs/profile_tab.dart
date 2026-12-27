@@ -8,6 +8,7 @@ import '../../core/auth/ahpu_auth_engine.dart';
 import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/native/native_bridge.dart';
 import '../../core/net/campus_net.dart';
 import '../../features/academic/academic_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
@@ -335,36 +336,94 @@ class ProfileTab extends StatelessWidget {
                                   final String subtitle = !bc.enabled
                                       ? '已关闭，可在第二课堂页手动查看'
                                       : (mutedToday
-                                            ? '今日已暂停弹窗 · 点击可立即恢复今日播报'
-                                            : '启动或切回前台发现新活动时弹窗提醒');
+                                            ? '今日已暂停提醒 · 点击可立即恢复今日通知'
+                                            : '发现新可报名活动时推送系统通知 · 点击立即检测');
                                   return PrismListTile(
-                                    title: '二课可报名活动主动播报',
+                                    title: '二课可报名活动通知提醒',
                                     subtitle: subtitle,
                                     leadingIcon: Icons.campaign_outlined,
                                     minimalIcon: true,
                                     showChevron: false,
-                                    onTap: bc.enabled && mutedToday
+                                    onTap: bc.enabled
                                         ? () async {
-                                            await scCtrl.clearBroadcastMute();
+                                            if (mutedToday) {
+                                              await scCtrl.clearBroadcastMute();
+                                              if (!context.mounted) return;
+                                              ScaffoldMessenger.of(context)
+                                                ..hideCurrentSnackBar()
+                                                ..showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      '已恢复今日二课活动通知提醒',
+                                                    ),
+                                                  ),
+                                                );
+                                              return;
+                                            }
+                                            final ({
+                                              List<SecondClassActivity>
+                                              activities,
+                                              bool notified,
+                                            })
+                                            res = await scCtrl
+                                                .checkAndNotifyBroadcastActivities(
+                                                  force: true,
+                                                  requestPermission: true,
+                                                );
                                             if (!context.mounted) return;
-                                            ScaffoldMessenger.of(context)
-                                              ..hideCurrentSnackBar()
-                                              ..showSnackBar(
+                                            final ScaffoldMessengerState
+                                            messenger = ScaffoldMessenger.of(
+                                              context,
+                                            )..hideCurrentSnackBar();
+                                            if (res.activities.isEmpty) {
+                                              messenger.showSnackBar(
                                                 const SnackBar(
                                                   content: Text(
-                                                    '已恢复今日二课活动主动播报',
+                                                    '当前暂无符合资格的可报名二课活动',
                                                   ),
                                                 ),
                                               );
+                                            } else if (res.notified) {
+                                              messenger.showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    '已发送系统通知提醒（共 ${res.activities.length} 项可报名活动）',
+                                                  ),
+                                                ),
+                                              );
+                                            } else {
+                                              messenger.showSnackBar(
+                                                SnackBar(
+                                                  content: const Text(
+                                                    '未开启系统通知权限，无法弹出通知提醒',
+                                                  ),
+                                                  action: SnackBarAction(
+                                                    label: '去开启',
+                                                    onPressed: () => unawaited(
+                                                      NativeBridge.instance
+                                                          .openNotificationSettings(),
+                                                    ),
+                                                  ),
+                                                ),
+                                              );
+                                            }
                                           }
                                         : null,
                                     trailing: Switch.adaptive(
                                       value: bc.enabled,
-                                      onChanged: (bool v) => unawaited(
-                                        scCtrl.updateBroadcastSettings(
-                                          bc.copyWith(enabled: v),
-                                        ),
-                                      ),
+                                      onChanged: (bool v) {
+                                        unawaited(
+                                          scCtrl.updateBroadcastSettings(
+                                            bc.copyWith(enabled: v),
+                                          ),
+                                        );
+                                        if (v) {
+                                          unawaited(
+                                            NativeBridge.instance
+                                                .requestNotificationPermission(),
+                                          );
+                                        }
+                                      },
                                     ),
                                   );
                                 },

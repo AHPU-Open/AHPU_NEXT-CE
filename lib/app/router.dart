@@ -217,6 +217,8 @@ GoRouter buildAppRouter({
             controller: secondClassController,
             initialTab: initialTab,
             initialChannel: initialChannel,
+            openBroadcastOnStart:
+                state.uri.queryParameters['broadcast'] == '1',
           );
         },
       ),

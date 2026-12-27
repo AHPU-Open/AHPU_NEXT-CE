@@ -2,6 +2,9 @@ package com.goesblank.ahpu_next
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
@@ -16,6 +19,8 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.CookieManager
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -58,11 +63,16 @@ class MainActivity : FlutterActivity() {
         private const val REQ_POST_NOTIFICATIONS = 10086
         private const val REQ_PICK_SKIN_FILE = 10087
         private const val REQ_PICK_IMAGE_FILE = 10088
+        private const val ROUTE_SECOND_CLASS = "/apps/second-class"
+        private const val SECOND_CLASS_CHANNEL_ID = "ahpu_next_second_class_broadcast"
+        private const val SECOND_CLASS_NOTIF_ID = 62001
+        private const val REQ_CONTENT_SECOND_CLASS = 62002
         private val WIDGET_SYNC_REV_KEY = longPreferencesKey("ahpu_widget_sync_rev")
         private val ALLOWED_ROUTES = setOf(
             LiveActivityController.ROUTE_TIMETABLE,
             LiveActivityController.ROUTE_EXAMS,
             LiveActivityController.ROUTE_ELECTRICITY,
+            ROUTE_SECOND_CLASS,
         )
 
         private val ICON_ALIASES = linkedMapOf(
@@ -561,6 +571,29 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(ok)
                     }
+                    "showSecondClassNotification" -> {
+                        val title = call.argument<String>("title").orEmpty().trim()
+                        val body = call.argument<String>("body").orEmpty().trim()
+                        val summary = call.argument<String>("summary").orEmpty().trim()
+                        val rawLines = call.argument<List<*>>("lines")
+                        val lines = rawLines
+                            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                            .orEmpty()
+                        val notifId = call.argument<Int>("notificationId") ?: SECOND_CLASS_NOTIF_ID
+                        if (title.isEmpty()) {
+                            result.success(false)
+                        } else {
+                            result.success(
+                                postSecondClassBroadcastNotification(
+                                    title = title,
+                                    body = body,
+                                    lines = lines,
+                                    summary = summary,
+                                    notificationId = notifId,
+                                ),
+                            )
+                        }
+                    }
                     "consumePendingRoute" -> {
                         val route = pendingTargetRoute
                         pendingTargetRoute = null
@@ -616,6 +649,86 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun postSecondClassBroadcastNotification(
+        title: String,
+        body: String,
+        lines: List<String>,
+        summary: String,
+        notificationId: Int,
+    ): Boolean {
+        val ctx = applicationContext
+        if (Build.VERSION.SDK_INT >= 33) {
+            val granted = ContextCompat.checkSelfPermission(
+                ctx,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) {
+            return false
+        }
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                SECOND_CLASS_CHANNEL_ID,
+                "二课可报名活动提醒",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "检测到新的可报名第二课堂活动时弹出高优先级通知提醒"
+                enableVibration(true)
+                setShowBadge(true)
+            }
+            nm.createNotificationChannel(channel)
+        }
+
+        val targetIntent = Intent(ctx, MainActivity::class.java).apply {
+            putExtra(LiveActivityController.EXTRA_TARGET_ROUTE, ROUTE_SECOND_CLASS)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+        }
+        val contentPi = PendingIntent.getActivity(
+            ctx,
+            REQ_CONTENT_SECOND_CLASS,
+            targetIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val builder = NotificationCompat.Builder(ctx, SECOND_CLASS_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_timetable)
+            .setContentTitle(title)
+            .setContentText(body.ifEmpty { title })
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setAutoCancel(true)
+            .setContentIntent(contentPi)
+
+        if (lines.size > 1) {
+            val inbox = NotificationCompat.InboxStyle()
+                .setBigContentTitle(title)
+            lines.take(5).forEach { inbox.addLine(it) }
+            if (summary.isNotEmpty()) {
+                inbox.setSummaryText(summary)
+            }
+            builder.setStyle(inbox)
+        } else {
+            builder.setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(title)
+                    .bigText(body.ifEmpty { title }),
+            )
+        }
+
+        return runCatching {
+            nm.notify(notificationId, builder.build())
+            true
+        }.getOrDefault(false)
     }
 
     private fun resolveActiveIconKey(): String {

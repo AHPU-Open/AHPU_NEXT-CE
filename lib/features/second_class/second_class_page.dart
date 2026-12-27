@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/auth/auth_exceptions.dart';
 import '../../core/design/prism.dart';
+import '../../core/native/native_bridge.dart';
 import '../../core/native/platform_helpers.dart';
 import 'second_class_broadcast_sheet.dart';
 import 'second_class_controller.dart';
@@ -28,11 +29,13 @@ class SecondClassPage extends StatefulWidget {
     required this.controller,
     this.initialTab = 0,
     this.initialChannel,
+    this.openBroadcastOnStart = false,
   });
 
   final SecondClassController controller;
   final int initialTab;
   final SecondClassChannel? initialChannel;
+  final bool openBroadcastOnStart;
 
   @override
   State<SecondClassPage> createState() => _SecondClassPageState();
@@ -77,6 +80,18 @@ class _SecondClassPageState extends State<SecondClassPage>
         unawaited(_reloadSquare());
       } else if (_tabs.index == 2 && widget.controller.myActivities.isEmpty) {
         unawaited(widget.controller.loadMyActivities(isTeam: _myTeam));
+      }
+      if (widget.openBroadcastOnStart &&
+          widget.controller.latestBroadcastActivities.isNotEmpty) {
+        unawaited(
+          showSecondClassBroadcastSheet(
+            context,
+            controller: widget.controller,
+            activities: widget.controller.latestBroadcastActivities,
+            markSeen: false,
+            onViewAllEligible: _jumpToEligibleSquare,
+          ),
+        );
       }
     });
   }
@@ -133,19 +148,37 @@ class _SecondClassPageState extends State<SecondClassPage>
   }
 
   Future<void> _triggerManualBroadcast() async {
-    final List<SecondClassActivity> items = await widget.controller
-        .checkNewEligibleActivitiesForBroadcast(force: true);
+    final ({List<SecondClassActivity> activities, bool notified}) res =
+        await widget.controller.checkAndNotifyBroadcastActivities(
+          force: true,
+          requestPermission: true,
+        );
     if (!mounted) return;
-    if (items.isEmpty) {
+    if (res.activities.isEmpty) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(const SnackBar(content: Text('当前暂无可报名的二课活动')));
       return;
     }
+    if (!res.notified) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('未开启系统通知权限，已为你直接在应用内展示'),
+            action: SnackBarAction(
+              label: '去开启',
+              onPressed: () =>
+                  unawaited(NativeBridge.instance.openNotificationSettings()),
+            ),
+          ),
+        );
+    }
     await showSecondClassBroadcastSheet(
       context,
       controller: widget.controller,
-      activities: items,
+      activities: res.activities,
+      markSeen: false,
       onViewAllEligible: _jumpToEligibleSquare,
     );
   }
