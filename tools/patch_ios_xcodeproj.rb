@@ -26,7 +26,7 @@ IOS_DIR = ROOT.join('ios')
 PROJ_PATH = IOS_DIR.join('Runner.xcodeproj')
 RUNNER_DIR = IOS_DIR.join('Runner')
 BUNDLE_ID = 'com.goesblank.ahpu-next'
-MIN_IOS = '14.0'
+MIN_IOS = '15.0'
 
 unless PROJ_PATH.directory?
   warn "ERROR: Xcode project not found: #{PROJ_PATH}"
