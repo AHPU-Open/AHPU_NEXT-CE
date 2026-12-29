@@ -1,5 +1,6 @@
 import 'package:ahpu_next/app/app.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
+import 'package:ahpu_next/core/config/app_meta.dart';
 import 'package:ahpu_next/core/design/prism.dart';
 import 'package:ahpu_next/core/net/campus_net.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
@@ -74,7 +75,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 首页全部 11 入口正常渲染
-      expect(find.text('AHPU Next'), findsOneWidget);
+      expect(find.text(kAppName), findsOneWidget);
       expect(find.text('第二课堂'), findsOneWidget);
       expect(find.text('校园地图'), findsOneWidget);
 
@@ -121,7 +122,7 @@ void main() {
       await tester.pumpWidget(_buildTestApp(themeController: controller));
       await tester.pumpAndSettle();
 
-      expect(find.text('AHPU Next'), findsOneWidget);
+      expect(find.text(kAppName), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

@@ -91,6 +91,25 @@
       "maxLength": 64,
       "description": "Optional playful copy shown when there are no classes today / on weekends."
     },
+    "fontFamily": {
+      "type": ["string", "null"],
+      "maxLength": 64,
+      "description": "Optional custom font family name applied when this skin is active."
+    },
+    "coursePaletteArgbs": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "description": "Optional list of 32-bit ARGB integers overriding timetable course block colors."
+    },
+    "suggestedAppIconKey": {
+      "type": ["string", "null"],
+      "maxLength": 32,
+      "description": "Optional recommended launcher icon preset key paired with this skin."
+    },
     "assets": {
       "type": "object",
       "description": "Relative asset file paths inside the .ahputheme ZIP archive (.png/.jpg/.jpeg/.webp only; max 25 MB total, 6 MB per file, 40 files max).",

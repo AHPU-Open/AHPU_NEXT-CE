@@ -23,6 +23,15 @@ jobs:
   ios-simulator-smoke:
     runs-on: macos-15
     timeout-minutes: 25
+    env:
+      APP_EDITION: ${{ vars.APP_EDITION || 'official' }}
+      APP_NAME: ${{ vars.APP_NAME || 'AHPU Next' }}
+      APP_AUTHOR: ${{ vars.APP_AUTHOR || 'GoesBlank' }}
+      APP_REPO_OWNER: ${{ github.repository_owner }}
+      APP_REPO_NAME: ${{ github.event.repository.name }}
+      IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.goesblank.ahpu-next' }}
+      IOS_APP_GROUP: ${{ vars.IOS_APP_GROUP || 'group.com.goesblank.ahpu-next' }}
+      IOS_DISPLAY_NAME: ${{ vars.APP_LABEL || 'AHPU Next' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -91,21 +100,33 @@ jobs:
           echo "SIM_UDID=$SIM_UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$SIM_UDID" || true
           open -g -a Simulator --args -CurrentDeviceUDID "$SIM_UDID" || true
+          BOOTED=0
           for i in $(seq 1 45); do
             if xcrun simctl list devices | grep -F "$SIM_UDID" | grep -q "(Booted)"; then
               echo "Simulator booted after $((i * 2))s."
+              BOOTED=1
               break
             fi
             sleep 2
           done
+          if [ "$BOOTED" != "1" ]; then
+            echo "::error::iOS Simulator failed to reach Booted state within 90s"
+            exit 1
+          fi
           # 等待 SpringBoard 与 PlugInKit 就绪，避免安装含 WidgetKit .appex 的包时 simctl 阻塞
+          SB_READY=0
           for i in $(seq 1 45); do
             if xcrun simctl spawn "$SIM_UDID" launchctl list 2>/dev/null | grep -q "com.apple.SpringBoard"; then
               echo "SpringBoard ready after $((i * 2))s."
+              SB_READY=1
               break
             fi
             sleep 2
           done
+          if [ "$SB_READY" != "1" ]; then
+            echo "::error::Simulator SpringBoard failed to start within 90s"
+            exit 1
+          fi
           sleep 6
           xcrun simctl status_bar "$SIM_UDID" override \
             --time "9:41" \
@@ -130,6 +151,11 @@ jobs:
               "-d", udid,
               "--no-pub",
               "--dart-define=APP_CHANNEL=ci",
+              f"--dart-define=APP_EDITION={os.environ.get('APP_EDITION', 'official')}",
+              f"--dart-define=APP_NAME={os.environ.get('APP_NAME', 'AHPU Next')}",
+              f"--dart-define=APP_AUTHOR={os.environ.get('APP_AUTHOR', 'GoesBlank')}",
+              f"--dart-define=APP_REPO_OWNER={os.environ.get('APP_REPO_OWNER', '')}",
+              f"--dart-define=APP_REPO_NAME={os.environ.get('APP_REPO_NAME', '')}",
           ]
           print("Running:", " ".join(cmd), flush=True)
           try:
@@ -141,6 +167,12 @@ jobs:
           PY
           xcrun simctl io "$SIM_UDID" screenshot screenshots/99_simctl_device_frame.png || true
           ls -lh screenshots/
+          for expected in 01_home.png 02_study.png 03_profile.png 04_appearance.png 05_about.png; do
+            if [ ! -s "screenshots/$expected" ] || [ "$(stat -f%z "screenshots/$expected")" -lt 1024 ]; then
+              echo "::error::Missing or empty expected simulator screenshot: screenshots/$expected"
+              exit 1
+            fi
+          done
 
       - name: Capture simulator crash logs on failure
         if: failure()

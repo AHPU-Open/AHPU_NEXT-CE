@@ -38,9 +38,10 @@
 | 模块角标贴纸 | `assets.cardStickers.{weather,electricity,exam,bulletin,secondClass,academic}` | 对应功能卡片右下角装饰；同步作为桌面小组件右下角可选角标 | `256×256` 透明底 PNG |
 | 空状态插画 | `assets.emptyStateArts.{noClassToday,weekendFree,noExam,noSearchResult,noNotice}` | 无课、周末、二课空列表等场景（配合 `emptyNoClassText`） | `360×360` 透明底 PNG |
 
-> **Android 平台红线（桌面小组件与实况通知）**：
-> - **桌面小组件**：Flutter 同步时会自动把壁纸等比压缩至 `≤ 540px` JPEG（约 60–100 KB）、角标压缩至 `≤ 128px` PNG，确保远低于 Android `RemoteViews` Binder 1 MB 上限；
-> - **课表实况通知（Android 16 Live Updates）**：仅联动强调色（`setColor`）与展开卡圆形头像（`setLargeIcon`）；**严禁**将彩图塞进状态栏单色小图标 `setSmallIcon`，**严禁**改用自定义 `RemoteViews` 强塞背景图，否则会失去 Android 16 原生胶囊晋升资格。
+> **Android / iOS 原生平台红线（桌面小组件与实况/灵动岛）**：
+> - **Android 桌面小组件**：原生 `WidgetStore` 加载皮肤壁纸时自动以 `RGB_565` 压缩至最长边 `≤ 440px`（像素面积 `≤ 400×320`，约 ≤ 256 KB）、角标压缩至 `≤ 120px` PNG，远低于 Android `RemoteViews` Binder 1 MB 上限；
+> - **Android 课表实况通知（Android 16 Live Updates）**：仅联动强调色（`setColor`）与展开卡圆形头像（`setLargeIcon`，96×96），**严禁**将彩图塞进状态栏单色小图标 `setSmallIcon` 或改用自定义 `RemoteViews`；
+> - **iOS WidgetKit / ActivityKit**：主 App 在后台通过 `CGImageSource` 将壁纸预缩至 `≤ 480px` JPEG、贴纸预缩至 `≤ 120px` PNG 写入 App Group 共享容器，严守扩展 **30 MB 内存红线**；`Runner.entitlements` 与 `AhpuWidgetExtension.entitlements` **严禁**声明 `keychain-access-groups`（防免费侧载 `-34018`）。
 
 ---
 

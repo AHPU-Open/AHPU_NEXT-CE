@@ -13,6 +13,7 @@ android {
 
     buildFeatures {
         compose = true
+        resValues = true
     }
 
     val signingKeyPath = System.getenv("SIGNING_KEY_PATH")

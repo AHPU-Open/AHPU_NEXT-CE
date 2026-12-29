@@ -1,6 +1,6 @@
 # AHPU Next 跨会话开发与 AI 协作交接指南（PROJECT_HANDOFF.md）
 
-本文档面向接手本仓库的开发者与 AI 编码助手（Antigravity / Claude Code / Codex / Cursor 等），系统汇总截至 **`v0.2.0`** 的架构全景、核心已交付能力、高价值踩坑经验、CI/发版红线以及下一阶段演进方向，帮助新会话在 5 分钟内无损承接上下文。
+本文档面向接手本仓库的开发者与 AI 编码助手（Antigravity / Claude Code / Codex / Cursor 等），系统汇总截至 **`v0.3.x`** 的双端架构全景、核心已交付能力、高价值踩坑经验、CI/发版红线以及下一阶段演进方向，帮助新会话在 5 分钟内无损承接上下文。
 
 > **协作前必读**：[AGENTS.md](../AGENTS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [THEME_DESIGN_SPEC.md](THEME_DESIGN_SPEC.md)
 
@@ -8,25 +8,26 @@
 
 ## 1. 仓库与技术栈快照
 
-- **基础工具链**：Dart `^3.13.3` · Flutter `3.47.4` · Android `compileSdk 36` · JDK `21` · Gradle + Kotlin（AGP 9 / R8）。
-- **核心依赖**：`go_router`、`dio` + `cookie_jar`、`flutter_secure_storage`、`pointycastle`、`fl_chart`、`share_plus: ^13.3.1`、`file_picker: ^13.4.1`、`path_provider`、`archive`、`package_info_plus`、`connectivity_plus`、`webview_flutter`。
+- **基础工具链**：Dart `^3.13.3` · Flutter `3.47.4` · Android `compileSdk 36` / JDK `21` / Gradle + Kotlin（AGP 9 / R8）· iOS `17.0+` / Swift 5（WidgetKit + ActivityKit）。
+- **核心依赖**：`go_router`、`dio` + `cookie_jar`、`flutter_secure_storage`、`pointycastle`、`fl_chart`、`share_plus: ^13.3.1`、`file_picker: ^13.4.1`、`path_provider`、`archive`、`package_info_plus`、`connectivity_plus`、`webview_flutter`（已彻底移除未使用的 `camera`、`flutter_zxing`、`sensors_plus`、`cupertino_icons`、`dio_cookie_manager`）。
+- **双轨仓库协同**：官方原版维护于 `goesblank/AHPU_NEXT`（`com.goesblank.ahpu_next`），社区版维护于 `AHPU-Open/AHPU_NEXT-CE`（通过构建期 `--dart-define` 与原生环境变量切换 `edition` / 包名 / App Group / URL Scheme，零源码硬编码分叉）。
 - **单向分层与依赖红线**：
   - `lib/core/`：认证单飞锁（`AhpuAuthEngine`）、十六进制校园主机配置（`CampusHosts`）、网络池与 WebVPN 编解码、热缓存与安全存储、`Prism` 设计系统与皮肤引擎、脱敏日志 `AppLog`、原生桥接 `NativeBridge`、多源更新 `AppUpdateService`。
   - `lib/features/<module>/`：独立业务域（`timetable` / `academic` / `second_class` / `electricity` / `weather` / `bulletin` / `calendar` / `campus_map` / `library` / `pe_test` / `services`）。**铁律：严禁跨 feature 直接 `import`**。
   - `lib/app/`：应用壳层、路由组装、跨模块聚合页面（如 `SemesterReportPage`、首页/学习/我的 Tab、`widget_sync.dart` 跨模块快照构建、外观与 DIY 皮肤工坊）。
-  - `android/app/src/main/kotlin/com/goesblank/ahpu_next/`：原生 `MethodChannel` 分发（`MainActivity`）、`WidgetStore`、Jetpack Glance 4 尺寸桌面小组件、课表/考试提醒闹钟、Android 16 课表实况通知（`LiveActivityController`）、后台更新下载服务（`UpdateDownloadService`）、外部皮肤直达导入跳板（`SkinImportActivity`）。
+  - `android/app/src/main/kotlin/com/goesblank/ahpu_next/` 与 `ios/{Runner,AhpuWidgets,Shared}/`：Android/iOS 对等 `MethodChannel` 桥接、4 尺寸桌面小组件（Jetpack Glance / WidgetKit）、课表与考试提醒、实况胶囊（Android 16 Promoted Notification / iOS ActivityKit）、后台更新与 `.ahputheme` 外部直达导入。
 
 ---
 
-## 2. `v0.2.0` 已交付核心能力总览
+## 2. `v0.3.x` 已交付核心能力总览
 
 | 阶段 / 领域 | 已落地能力与关键入口 |
 | :--- | :--- |
 | **Stage 1：全覆盖皮肤引擎与在线皮肤广场** | 全站业务页 100% 迁入 `PrismPageScaffold` 防覆盖脚手架；上线在线社区皮肤广场（`PrismSkinCatalogService`，多镜像源竞速 + SHA-256 强制校验）；桌面小组件工坊新增 4 尺寸实时皮肤预览；落地 `docs/THEME_DESIGN_SPEC.md`、`docs/AI_SKIN_PROMPT.md`、`docs/skin-manifest.schema.json` 与 `tools/check_theme_guards.py` CI 静态护栏。 |
-| **Stage 2：课表实况通知深度重构（Live Capsule v2）** | 升级为 **7 天离线预生成日程队列**，断网/未冷启动也能持续精准推进；自适应刷新节拍、课间连堂无缝衔接；支持 3 种状态栏胶囊展示模式（`smart` / `countdown` / `roomTime`）、下节课预告提示、宿舍低电费**夜间静默免打扰**以及新版实况操控台与真机预览。 |
-| **Stage 3：学业进阶 & 课表生态扩展** | 学业模块新增 **新成绩出分差异提示**（同步前后对比高亮新增/变动科目）与 **安工程官方 4.0 绩点沙盘**（依据校教字〔2018〕61号 11 档分段标准实时试算与目标反推）；课表模块新增 **课程作业 DDL 管理看板** 与 **考试倒计时墙** 深度联动。 |
-| **Stage 4：好友空课 · 海报导出 · 学期报告** | 支持 **情侣/好友课表导入与双人共同空课同屏比对**、**高清周课表海报一键导出**；在 `lib/app/pages/semester_report_page.dart` 落地 **本学期学业与生活报告**（纯 Dart 聚合引擎 `SemesterReportData.compute`、校园人格徽章引擎、4 页滑动 Story UI、`RepaintBoundary` 3× 垂直长图海报导出），并于 `StudyTab` / `ProfileTab` 提供直达入口。 |
-| **Stage 5：文档升级与自动化发版** | 全面升级 `README.md` 与本文档 `docs/PROJECT_HANDOFF.md`，配合 `tools/extract_changelog.py` 与永久签名 Release 流水线完成 `v0.2.0` 正式交付。 |
+| **Stage 2：双端实况胶囊（Live Capsule v3）** | 聚焦 **课前提醒 / 考前提醒 / 宿舍低电费** 三大高频强提醒场景（去除冗余进度条与课中占位）；7 天离线预生成日程队列 + 夜间免打扰；Android 16 原生胶囊与 iOS Dynamic Island / Live Activity 双端对齐。 |
+| **Stage 3：学业进阶 & 课表生态扩展** | 学业模块新增 **新成绩出分差异提示**、重修最高分去重统计与 **安工程官方 4.0 绩点沙盘**（依据校教字〔2018〕61号 11 档分段标准实时试算与目标反推）；课表模块新增 **课程作业 DDL 管理看板**、**考试倒计时墙** 与动态校历兜底。 |
+| **Stage 4：好友空课 · 海报导出 · 学期报告** | 支持 **情侣/好友课表导入与双人共同空课同屏比对**、**高清周课表海报一键导出**；在 `lib/app/pages/semester_report_page.dart` 落地 **本学期学业与生活报告**（纯 Dart 聚合引擎 `SemesterReportData.compute`、校园人格徽章引擎、4 页滑动 Story UI、`RepaintBoundary` 3× 垂直长图海报导出）。 |
+| **Stage 5：iOS 原生适配与双轨社区治理** | 完成 iOS 原生桥接、WidgetKit 4 尺寸桌面小组件（含周视图）、ActivityKit 灵动岛、无签名 `.ipa`（Full / Lite）+ SideStore/SideInstaller 自动化源维护与 macOS 模拟器端到端截图验收；同步建立官方版 / `AHPU-Open` 社区版双轨构建与全链路 CI 守卫。 |
 
 ---
 
@@ -49,17 +50,17 @@
   - 弹层/弹窗内的 `TextEditingController` **必须**托管在 `PrismDisposableScope` 中，严禁在 `showModalBottomSheet(...).whenComplete(() => ctrl.dispose())` 里手动销毁（关闭动画期间子 `TextField` 仍在帧内读取控制器，必出红屏）；
   - `PrismThemeCrossFade` 与 `PrismSkinBackgroundLayer` 必须保持固定 `Stack` 拓扑，禁止条件包裹导致子树重挂引发 `Duplicate GlobalKey`。
 
-### 3.3 Android 16 课表实况通知（Live Updates）平台红线
-- 依赖 `compileSdk 36` + `androidx.core:core-ktx:1.17.0`（`POST_PROMOTED_NOTIFICATIONS`、`ProgressStyle`、`setRequestPromotedOngoing(true)`、`setShortCriticalText(...)`）。
+### 3.3 实况胶囊（Android 16 Live Updates / iOS Live Activities）平台红线
+- Android 依赖 `compileSdk 36` + `androidx.core:core-ktx:1.17.0`（`POST_PROMOTED_NOTIFICATIONS`、`setRequestPromotedOngoing(true)`、`setShortCriticalText(...)`）；iOS 依赖 `ActivityKit` 与 `NSSupportsLiveActivities = true`。
 - **4 条绝对不可触碰的红线**：
-  1. 状态栏胶囊短文案 `setShortCriticalText` 严控 **4–5 字符以内**；
+  1. 状态栏胶囊短文案 `setShortCriticalText` 严控 **4–5 字符以内**，仅聚焦 **课前提醒 / 考前提醒 / 低电费预警**，不引入冗余进度条；
   2. 皮肤联动**仅允许**同步强调色（`setColor`）与展开卡右侧圆形头像（`setLargeIcon`，96×96）；**严禁**破坏 `setSmallIcon` 单色矢量图标，**严禁**使用自定义 `RemoteViews`（否则立刻失去 Android 16 胶囊晋升资格）；
-  3. 课中/考中态必须挂载原生 `Chronometer` 倒计时兜底，避免国产 ROM 后台冻结刷新导致时间停滞；
-  4. **绝不接入**厂商私有推送/保活 SDK，坚持标准 Android 通知规范。
+  3. 倒计时优先依赖系统原生 `Chronometer` / SwiftUI `Text(timerInterval:countsDown:)`，避免后台冻结刷新导致时间停滞或倒计时过点后正计；
+  4. **绝不接入**厂商私有推送/保活 SDK，坚持标准通知规范；iOS Entitlements 禁止写入 `keychain-access-groups`（防止免费 Apple ID 侧载重签失败）。
 
-### 3.4 Android 桌面小组件（Jetpack Glance）Binder 1 MB 限幅
-- Glance `RemoteViews` 通过 Android Binder 传输，总载荷上限 1 MB，超限直接静默渲染失败或崩溃。
-- `WidgetStore` 与 Flutter 侧 `widget_sync.dart` 同步皮肤图时，必须先将壁纸等比限幅压缩至 **`≤ 480px`**（JPEG）、右下角贴纸压缩至 **`≤ 120px`**（PNG），绝不原图透传。
+### 3.4 桌面小组件（Jetpack Glance / WidgetKit）内存与 Binder 限幅
+- Android Glance `RemoteViews` 通过 Binder 传输（总载荷上限 1 MB），iOS Widget Extension 物理内存上限约 30 MB，超限都会导致静默不渲染或崩溃。
+- `WidgetStore`（Android，已启用 `RGB_565` 解码与面积 ≤ 400×320 限幅）、`AhpuSharedStore`（iOS `ImageIO` 降采样缩略图）与 Flutter 侧 `widget_sync.dart` 同步皮肤图时，必须先将壁纸等比限幅压缩至 **`≤ 480px`**（JPEG）、右下角贴纸压缩至 **`≤ 120px`**（PNG），绝不原图透传。
 
 ### 3.5 VPN 感知 `nativeHttpGet` 与 CDN 反滞后竞速更新
 - **VPN 代理挂起根因**：Android 开启 Clash/v2ray 等 VPN 时，Dart `HttpClient` 经常因未识别系统代理或 TLS 握手被拦截而抛出 `HandshakeException` 或长时间超时。
@@ -74,7 +75,7 @@
 
 ### 3.7 零相机权限 & 零定位权限隐私策略
 - **零定位权限**：`AndroidManifest.xml` 严禁声明 `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`，双校区天气固定使用 `CampusCoordinates` 坐标。
-- **零相机权限策略**：`AndroidManifest.xml` 当前不声明 `android.permission.CAMERA`，好友课表分享/导入等能力优先走 JSON/文本码、系统分享与 SAF 文件选取，避免向用户索取敏感相机权限。后续若清理 `pubspec.yaml` 中未再使用的扫码/相机插件依赖（如 `camera` / `flutter_zxing`），可进一步缩减安装包体积并避免插件清单合并意外引入 `CAMERA` 权限。
+- **零相机权限策略**：`AndroidManifest.xml` 与 `ios/Runner/Info.plist` 均不声明相机权限，且已彻底移除 `camera` / `flutter_zxing` / `sensors_plus` 等未启用依赖；好友课表分享/导入统一走文本码、系统分享与 SAF/文件导入，避免向用户索取敏感权限。
 
 ---
 
@@ -97,10 +98,9 @@
 
 ---
 
-## 5. 下一阶段演进建议（`v0.3.0+`）
+## 5. 下一阶段演进建议（`v0.4.0+`）
 
-1. **依赖瘦身与权限审计**：评估移除 `pubspec.yaml` 中未在业务路径启用的 `camera` / `flutter_zxing` 插件，进一步压低 `app-release.apk` 体积并彻底杜绝清单合并引入相机权限的风险。
-2. **社区皮肤 PR 自动化校验工作流**：基于 `tools/pack_skin.py` 与 `docs/skin-manifest.schema.json` 为在线皮肤广场仓库补充 GitHub Actions 自动校验（尺寸、哈希、版权声明与合规元数据），降低社区投稿门槛。
-3. **多学期学业与毕业审核洞察**：在现有官方 4.0 绩点沙盘与学期报告基础上，支持跨学期绩点走势对比、培养方案模块学分缺口预警与自定义修读计划。
-4. **空闲教室查询与校园生活扩展**：在保持净室合规与教务防抖节流前提下，探索按教学楼/节次离线辅助筛选空闲自习教室，并持续打磨大字号/无障碍朗读（Semantics）适配。
-5. **跨端探索（iOS / HarmonyOS）**：当前 Flutter 业务层与 `NativeBridge` 门面已天然解耦，若未来拓展 iOS（WidgetKit + Live Activities）或鸿蒙端，仅需对等实现 `NativeBridge` 通道协议即可复用 90%+ 业务代码。
+1. **社区皮肤 PR 自动化校验工作流**：基于 `tools/pack_skin.py` 与 `docs/skin-manifest.schema.json` 为在线皮肤广场仓库补充 GitHub Actions 自动校验（尺寸、哈希、版权声明与合规元数据），降低社区投稿门槛。
+2. **多学期学业与毕业审核洞察**：在现有官方 4.0 绩点沙盘与学期报告基础上，支持跨学期绩点走势对比、培养方案模块学分缺口预警与自定义修读计划。
+3. **空闲教室查询与校园生活扩展**：在保持净室合规与教务防抖节流前提下，探索按教学楼/节次离线辅助筛选空闲自习教室，并持续打磨大字号/无障碍朗读（Semantics）适配。
+4. **跨端探索（HarmonyOS / 桌面端）**：当前 Flutter 业务层与 `NativeBridge` 门面已通过 Android + iOS 双端验证，未来若拓展鸿蒙或其他平台，仅需对等实现 `NativeBridge` 通道协议即可复用 90%+ 业务代码。

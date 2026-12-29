@@ -119,10 +119,13 @@ def check_schema_sync() -> list[str]:
 
 
 def check_opaque_scaffold_overrides() -> list[str]:
-    """拦截在业务页中硬编码不透明黑白/十六进制底色覆盖皮肤层的写法。"""
+    """拦截在业务页中硬编码不透明黑白/十六进制底色覆盖皮肤层的写法（含 Scaffold 与 Material）。"""
     errors: list[str] = []
     bad_scaffold_re = re.compile(
-        r"Scaffold\s*\([^)]{0,220}backgroundColor\s*:\s*(?:Colors\.(?:white|black)|const\s+Color\s*\(\s*0xFF|Color\s*\(\s*0xFF)",
+        r"(?:PrismPage)?Scaffold\s*\([\s\S]{0,600}?backgroundColor\s*:\s*(?:Colors\.(?:white|black)|const\s+Color\s*\(\s*0x[fF]{2}|Color\s*\(\s*0x[fF]{2}|Color\.fromARGB\s*\(\s*255\b)",
+    )
+    bad_material_re = re.compile(
+        r"\bMaterial\s*\([^)]{0,240}color\s*:\s*(?:Colors\.(?:white|black)|const\s+Color\s*\(\s*0x[fF]{2}|Color\s*\(\s*0x[fF]{2})",
         re.DOTALL,
     )
     scan_roots = [ROOT / "lib" / "features", ROOT / "lib" / "app"]
@@ -133,11 +136,53 @@ def check_opaque_scaffold_overrides() -> list[str]:
             rel = dart_file.relative_to(ROOT).as_posix()
             text = dart_file.read_text(encoding="utf-8")
             for m in bad_scaffold_re.finditer(text):
+                # 确认匹配窗口内未跨越另一个 Scaffold 定义
+                snippet = m.group(0)
+                if snippet.count("Scaffold(") > 1:
+                    continue
                 line_no = text.count("\n", 0, m.start()) + 1
                 errors.append(
                     f"{rel}:{line_no}: 禁止在业务页对 Scaffold 硬编码不透明纯色背景，"
                     f"请改用 PrismPageScaffold 或 PrismPalette 语义 Token"
                 )
+            for m in bad_material_re.finditer(text):
+                line_no = text.count("\n", 0, m.start()) + 1
+                errors.append(
+                    f"{rel}:{line_no}: 禁止在业务页对 Material 硬编码不透明纯色背景，"
+                    f"请改用 PrismPalette 语义 Token"
+                )
+    return errors
+
+
+def check_modal_whencomplete_dispose() -> list[str]:
+    """铁律 4：禁止在 showModalBottomSheet/showPrismSheet 的 whenComplete 中手动 dispose 控制器。"""
+    errors: list[str] = []
+    bad_re = re.compile(r"\.whenComplete\s*\([^)]{0,160}\.dispose\s*\(", re.DOTALL)
+    scan_roots = [ROOT / "lib" / "features", ROOT / "lib" / "app"]
+    for base in scan_roots:
+        if not base.is_dir():
+            continue
+        for dart_file in sorted(base.rglob("*.dart")):
+            rel = dart_file.relative_to(ROOT).as_posix()
+            text = dart_file.read_text(encoding="utf-8")
+            for m in bad_re.finditer(text):
+                line_no = text.count("\n", 0, m.start()) + 1
+                errors.append(
+                    f"{rel}:{line_no}: 禁止在弹层 whenComplete 中直接 dispose 控制器，请改用 PrismDisposableScope"
+                )
+    return errors
+
+
+def check_ios_entitlements_guards() -> list[str]:
+    """校验 iOS entitlements 严禁包含 keychain-access-groups（防侧载 -34018 崩溃）。"""
+    errors: list[str] = []
+    ios_dir = ROOT / "ios"
+    if not ios_dir.is_dir():
+        return errors
+    for ent in sorted(ios_dir.rglob("*.entitlements")):
+        rel = ent.relative_to(ROOT).as_posix()
+        if "keychain-access-groups" in ent.read_text(encoding="utf-8", errors="ignore"):
+            errors.append(f"{rel}: 严禁在 entitlements 中声明 keychain-access-groups（免费侧载会触发 -34018）")
     return errors
 
 
@@ -170,6 +215,8 @@ def main() -> int:
         check_schema_sync()
         + check_opaque_scaffold_overrides()
         + check_bare_scaffold_usage()
+        + check_modal_whencomplete_dispose()
+        + check_ios_entitlements_guards()
     )
     if errors:
         print("[check_theme_guards] FAILED:", file=sys.stderr)

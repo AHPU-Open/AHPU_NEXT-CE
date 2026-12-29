@@ -8,19 +8,30 @@ body:
       value: |
         感谢反馈！提交前请先确认已在 **隐私脱敏** 前提下移除个人学号、密码与房间号；
         如需附带日志，可在 App「我的 → 关于」页**连续点击版本号 5 次**开启诊断日志并导出脱敏日志文件。
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 平台与版本分支
+      options:
+        - Android 官方版（goesblank/AHPU_NEXT）
+        - Android 社区版 CE（AHPU-Open/AHPU_NEXT-CE）
+        - iOS 官方版（SideStore / SideInstaller / LiveContainer）
+        - iOS 社区版 CE
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
       label: 应用版本
-      description: 例如 v0.1.7 (10107)
-      placeholder: v0.1.7
+      description: 例如 v0.3.0 (10300)
+      placeholder: v0.3.0
     validations:
       required: true
   - type: input
     id: device
     attributes:
-      label: 机型与 Android 版本
-      placeholder: 例如 小米 14 / Android 15 (HyperOS 2)
+      label: 机型与系统版本
+      placeholder: 例如 小米 14 / Android 16 (HyperOS) 或 iPhone 15 / iOS 18.4 (SideStore)
     validations:
       required: true
   - type: dropdown

@@ -85,6 +85,7 @@ jobs:
       - name: Theme schema & anti-override guards
         run: |
           python3 tools/check_theme_guards.py
+          python3 tools/extract_changelog.py --self-test
           python3 tools/inject_ios_ats.py --self-test
           python3 tools/generate_altstore_source.py --self-test
           python3 tools/verify_ios_widget_contract.py --self-test
