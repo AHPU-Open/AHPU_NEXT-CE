@@ -20,7 +20,7 @@ const String kAppName = _envAppName != ''
     : (kIsCommunityEdition ? 'AHPU Next CE' : 'AHPU Next');
 
 /// 应用内置版本号（与 pubspec.yaml 保持同步，作为离线/测试兜底版本）。
-const String kAppVersion = '0.3.0';
+const String kAppVersion = '0.3.1';
 
 /// 应用开发者 / 维护团队署名。
 const String _envAppAuthor = String.fromEnvironment('APP_AUTHOR');
