@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
@@ -315,13 +317,11 @@ abstract final class PartnerTimetableCodec {
 
     final List<int> decompressed;
     try {
-      decompressed = GZipDecoder().decodeBytes(compressed);
+      decompressed = _decodeGzipBounded(compressed, maxDecompressedBytes);
+    } on FormatException {
+      rethrow;
     } catch (_) {
       throw const FormatException('课表口令解压失败，请让对方重新复制分享');
-    }
-
-    if (decompressed.length > maxDecompressedBytes) {
-      throw const FormatException('课表口令解压体积超出 128 KB 安全上限，已拒绝解析');
     }
 
     final Object? decoded;
@@ -409,6 +409,40 @@ abstract final class PartnerTimetableCodec {
       slots: List<PartnerCourseSlot>.unmodifiable(slots),
     );
   }
+
+  /// 流式有界解压 GZip：解压过程中实时计数，超过 [maxBytes] 立即熔断防解压炸弹。
+  static Uint8List _decodeGzipBounded(List<int> compressed, int maxBytes) {
+    final BytesBuilder builder = BytesBuilder(copy: false);
+    final _BoundedBytesSink sink = _BoundedBytesSink(builder, maxBytes);
+    final ByteConversionSink conv = gzip.decoder.startChunkedConversion(sink);
+    const int chunkSize = 4096;
+    for (int offset = 0; offset < compressed.length; offset += chunkSize) {
+      final int end = (offset + chunkSize < compressed.length)
+          ? offset + chunkSize
+          : compressed.length;
+      conv.addSlice(compressed, offset, end, end == compressed.length);
+    }
+    conv.close();
+    return builder.takeBytes();
+  }
+}
+
+class _BoundedBytesSink implements Sink<List<int>> {
+  _BoundedBytesSink(this._builder, this._maxBytes);
+
+  final BytesBuilder _builder;
+  final int _maxBytes;
+
+  @override
+  void add(List<int> data) {
+    if (_builder.length + data.length > _maxBytes) {
+      throw const FormatException('课表口令解压体积超出 128 KB 安全上限，已拒绝解析');
+    }
+    _builder.add(data);
+  }
+
+  @override
+  void close() {}
 }
 
 /// 一段双人共同空闲时间窗。

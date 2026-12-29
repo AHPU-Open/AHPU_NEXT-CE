@@ -41,14 +41,12 @@ class PrismThemeConfig {
   Color get effectiveSeedColor =>
       customSeedArgb != null ? Color(customSeedArgb!) : seedPreset.seedColor;
 
-  /// 用于触发单帧快照换肤的稳定状态键。
+  /// 用于触发单帧快照换肤的稳定状态键（排除连续滑块调节项，避免拖动滑块触发每帧全屏 GPU 回读）。
   String get visualKey =>
       '${themeMode.name}:${seedPreset.name}:${colorStyle.name}:'
       '${pureBlackDark ? 'oled' : 'std'}:${surfaceStyle.name}:'
       '${customSeedArgb ?? 'preset'}:${activeSkinId ?? 'none'}:'
-      '${skinSlotToggles.keySignature}:'
-      '${cardOpacityOverride?.toStringAsFixed(2) ?? 'def'}:'
-      '${backgroundScrimOverride?.toStringAsFixed(2) ?? 'def'}';
+      '${skinSlotToggles.keySignature}';
 
   PrismThemeConfig copyWith({
     ThemeMode? themeMode,
@@ -236,9 +234,9 @@ class PrismThemeController extends ChangeNotifier {
         : _config.copyWith(backgroundScrimOverride: scrim.clamp(0.0, 0.75)),
   );
 
-  /// 一键套用内置或外部注册的主题皮肤包清单。
-  void applySkinPack(PrismSkinManifest manifest) => update(
-    _config.copyWith(
+  /// 一键套用内置或外部注册的主题皮肤包清单（同 ID 覆盖编辑时也会强制刷新运行时插槽与图片）。
+  void applySkinPack(PrismSkinManifest manifest) {
+    final PrismThemeConfig next = _config.copyWith(
       themeMode: manifest.preferredMode ?? _config.themeMode,
       seedPreset: manifest.seedPreset,
       customSeedArgb: manifest.customSeedArgb,
@@ -249,8 +247,18 @@ class PrismThemeController extends ChangeNotifier {
       activeSkinId: manifest.id,
       clearCardOpacityOverride: true,
       clearBackgroundScrimOverride: true,
-    ),
-  );
+    );
+    if (next == _config) {
+      notifySkinAssetsReloaded();
+    } else {
+      update(next);
+    }
+  }
+
+  int _skinAssetRevision = 0;
+
+  /// 外部皮肤包内容修订号（编辑或覆盖同名皮肤包时自增，确保依赖组件强制重建）。
+  int get skinAssetRevision => _skinAssetRevision;
 
   /// 外部皮肤包被卸载且当前正处于启用态时，安全回退到默认海韵主题。
   void clearActiveSkinIf(String skinId) {
@@ -258,8 +266,9 @@ class PrismThemeController extends ChangeNotifier {
     applySkinPack(PrismSkinRegistry.builtInManifests.first);
   }
 
-  /// 本地皮肤包集合发生变更时通知依赖界面刷新运行时插槽。
+  /// 本地皮肤包集合或素材发生变更时通知依赖界面刷新运行时插槽。
   void notifySkinAssetsReloaded() {
+    _skinAssetRevision++;
     notifyListeners();
   }
 }

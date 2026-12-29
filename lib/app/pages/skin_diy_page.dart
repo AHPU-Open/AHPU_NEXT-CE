@@ -671,7 +671,12 @@ class _SkinDiyPageState extends State<SkinDiyPage> {
                 constraints: const BoxConstraints(maxHeight: 360),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: Image.file(File(path), fit: BoxFit.contain),
+                  child: Image.file(
+                    File(path),
+                    fit: BoxFit.contain,
+                    cacheWidth: 1080,
+                    filterQuality: FilterQuality.medium,
+                  ),
                 ),
               ),
               const SizedBox(height: 10),

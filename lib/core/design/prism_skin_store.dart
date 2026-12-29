@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -131,6 +132,10 @@ class PrismSkinStore extends ChangeNotifier {
     if (await root.exists()) {
       await for (final FileSystemEntity ent in root.list(followLinks: false)) {
         if (ent is! Directory) continue;
+        final String dirName = ent.uri.pathSegments
+            .where((String s) => s.isNotEmpty)
+            .lastOrNull ?? '';
+        if (dirName.startsWith('.')) continue;
         final File manifestFile = File(
           '${ent.path}${Platform.pathSeparator}manifest.json',
         );
@@ -171,7 +176,9 @@ class PrismSkinStore extends ChangeNotifier {
       throw const PrismSkinException('皮肤包体积超过 25 MB 上限');
     }
     final Uint8List bytes = await file.readAsBytes();
-    final _ParsedSkinArchive parsed = _parseAndValidateZip(bytes);
+    final _ParsedSkinArchive parsed = await Isolate.run(
+      () => _parseAndValidateZipStatic(bytes),
+    );
     final bool exists = PrismSkinRegistry.externalManifests.any(
       (PrismSkinManifest m) => m.id == parsed.manifest.id,
     );
@@ -205,16 +212,23 @@ class PrismSkinStore extends ChangeNotifier {
       throw const PrismSkinException('皮肤包体积不合法（需小于 25 MB）');
     }
     final Uint8List bytes = await file.readAsBytes();
-    final _ParsedSkinArchive parsed = _parseAndValidateZip(bytes);
+    final _ParsedSkinArchive parsed = await Isolate.run(
+      () => _parseAndValidateZipStatic(bytes),
+    );
 
     final Directory root = await _skinsRootDir();
     final String safeId = parsed.manifest.id;
+    final int nonce = DateTime.now().microsecondsSinceEpoch;
     final Directory tempDir = Directory(
-      '${root.path}${Platform.pathSeparator}.tmp_${safeId}_${DateTime.now().microsecondsSinceEpoch}',
+      '${root.path}${Platform.pathSeparator}.tmp_${safeId}_$nonce',
+    );
+    final Directory backupDir = Directory(
+      '${root.path}${Platform.pathSeparator}.bak_${safeId}_$nonce',
     );
     final Directory targetDir = Directory(
       '${root.path}${Platform.pathSeparator}$safeId',
     );
+    bool movedOldToBackup = false;
 
     try {
       await tempDir.create(recursive: true);
@@ -242,11 +256,23 @@ class PrismSkinStore extends ChangeNotifier {
         flush: true,
       );
 
+      // 原子目录替换：先将旧版移至 .bak，rename 成功后再删 .bak，异常时无损回滚
       if (await targetDir.exists()) {
-        await targetDir.delete(recursive: true);
+        await targetDir.rename(backupDir.path);
+        movedOldToBackup = true;
       }
       await tempDir.rename(targetDir.path);
+      if (movedOldToBackup && await backupDir.exists()) {
+        await backupDir.delete(recursive: true);
+      }
     } catch (e) {
+      if (movedOldToBackup &&
+          !await targetDir.exists() &&
+          await backupDir.exists()) {
+        try {
+          await backupDir.rename(targetDir.path);
+        } catch (_) {}
+      }
       if (await tempDir.exists()) {
         await tempDir.delete(recursive: true);
       }
@@ -254,6 +280,7 @@ class PrismSkinStore extends ChangeNotifier {
       throw PrismSkinException('安装皮肤包失败：$e');
     }
 
+    _evictImageCacheSafely();
     final PrismSkinManifest installed = parsed.manifest.copyWithRootDir(
       targetDir.path,
     );
@@ -357,36 +384,50 @@ class PrismSkinStore extends ChangeNotifier {
       'sticker_academic',
     );
 
+    final PrismSkinManifest? prevManifest =
+        existingId != null && existingId.trim().isNotEmpty
+        ? PrismSkinRegistry.byId(safeId)
+        : null;
+    final PrismSkinAssetSlots? prevAssets = prevManifest?.assets;
+
     final Map<String, PrismSkinNavIconSlot> navIcons =
         <String, PrismSkinNavIconSlot>{
+          if (prevAssets != null) ...prevAssets.navIcons,
           if (navHome != null)
             'home': PrismSkinNavIconSlot(
-              idleAsset: navHome,
+              idleAsset: prevAssets?.navIcons['home']?.idleAsset ?? navHome,
               activeAsset: navHome,
             ),
           if (navStudy != null)
             'study': PrismSkinNavIconSlot(
-              idleAsset: navStudy,
+              idleAsset: prevAssets?.navIcons['study']?.idleAsset ?? navStudy,
               activeAsset: navStudy,
             ),
           if (navProfile != null)
             'profile': PrismSkinNavIconSlot(
-              idleAsset: navProfile,
+              idleAsset:
+                  prevAssets?.navIcons['profile']?.idleAsset ?? navProfile,
               activeAsset: navProfile,
             ),
         };
     final Map<String, String> emptyArts = <String, String>{
+      if (prevAssets != null) ...prevAssets.emptyStateArts,
       if (emptyNoClass != null) ...<String, String>{
         PrismEmptyScene.noClassToday.name: emptyNoClass,
         PrismEmptyScene.weekendFree.name: emptyNoClass,
       },
     };
     final Map<String, String> stickers = <String, String>{
-      PrismCardStickerSlot.weather.name: ?weatherSticker,
-      PrismCardStickerSlot.electricity.name: ?elecSticker,
-      PrismCardStickerSlot.exam.name: ?examSticker,
-      PrismCardStickerSlot.secondClass.name: ?secondClassSticker,
-      PrismCardStickerSlot.academic.name: ?academicSticker,
+      if (prevAssets != null) ...prevAssets.cardStickers,
+      if (weatherSticker != null)
+        PrismCardStickerSlot.weather.name: weatherSticker,
+      if (elecSticker != null)
+        PrismCardStickerSlot.electricity.name: elecSticker,
+      if (examSticker != null) PrismCardStickerSlot.exam.name: examSticker,
+      if (secondClassSticker != null)
+        PrismCardStickerSlot.secondClass.name: secondClassSticker,
+      if (academicSticker != null)
+        PrismCardStickerSlot.academic.name: academicSticker,
     };
 
     final PrismSkinManifest manifest = PrismSkinManifest(
@@ -394,10 +435,10 @@ class PrismSkinStore extends ChangeNotifier {
       id: safeId,
       name: trimmedName,
       description: description.trim().isEmpty
-          ? '手机端 DIY 创作的全覆盖皮肤包'
+          ? (prevManifest?.description ?? '手机端 DIY 创作的全覆盖皮肤包')
           : description.trim(),
       author: author.trim().isEmpty ? '自定义创作' : author.trim(),
-      seedPreset: PrismSeedPreset.oceanBlue,
+      seedPreset: prevManifest?.seedPreset ?? PrismSeedPreset.oceanBlue,
       customSeedArgb: seedArgb,
       colorStyle: colorStyle,
       preferredMode: preferredMode,
@@ -410,12 +451,21 @@ class PrismSkinStore extends ChangeNotifier {
       emptyNoClassText: emptyNoClassText?.trim().isEmpty == true
           ? null
           : emptyNoClassText?.trim(),
+      fontFamily: prevManifest?.fontFamily,
+      coursePaletteArgbs: prevManifest?.coursePaletteArgbs,
+      suggestedAppIconKey: prevManifest?.suggestedAppIconKey,
       assets: PrismSkinAssetSlots(
         coverImage: cover ?? heroMascot ?? headerArt ?? bg,
         globalBackground: bg,
+        timetableBackground: prevAssets?.timetableBackground,
+        backgroundTile: prevAssets?.backgroundTile ?? false,
         backgroundScrimAlpha: backgroundScrimAlpha.clamp(0.0, 0.6),
         homeHeaderArt: headerArt,
+        studyHeaderArt: prevAssets?.studyHeaderArt,
+        profileHeaderArt: prevAssets?.profileHeaderArt,
         heroCardMascot: heroMascot,
+        dockBackground: prevAssets?.dockBackground,
+        cardCornerSticker: prevAssets?.cardCornerSticker,
         navIcons: navIcons,
         emptyStateArts: emptyArts,
         progressThumbArt: progressThumb,
@@ -432,6 +482,7 @@ class PrismSkinStore extends ChangeNotifier {
       flush: true,
     );
 
+    _evictImageCacheSafely();
     PrismSkinRegistry.registerExternalSkin(manifest);
     _loaded = true;
     notifyListeners();
@@ -504,7 +555,16 @@ class PrismSkinStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  _ParsedSkinArchive _parseAndValidateZip(Uint8List bytes) {
+  static void _evictImageCacheSafely() {
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    } catch (_) {
+      // 纯 Dart 单测环境无 WidgetsBinding 时安全忽略
+    }
+  }
+
+  static _ParsedSkinArchive _parseAndValidateZipStatic(Uint8List bytes) {
     final Archive archive;
     try {
       archive = ZipDecoder().decodeBytes(bytes);

@@ -1458,7 +1458,6 @@ class AppUpdateService {
     );
     int pending = sources.length;
     AppReleaseInfo? best;
-    bool hasFreshResponse = false;
     Timer? settleTimer;
 
     void cancelAllRemaining() {
@@ -1502,9 +1501,6 @@ class AppUpdateService {
           best = result;
           bestFromFresh = !isCdn;
           bestFromAuth = isAuth;
-        }
-        if (!isCdn) {
-          hasFreshResponse = true;
         }
         final bool foundNewer =
             best != null && compareSemver(best!.tag, currentVersion) > 0;
@@ -1589,7 +1585,6 @@ class AppUpdateService {
     final Completer<AppReleaseInfo?> winner = Completer<AppReleaseInfo?>();
     int pending = targets.length;
     AppReleaseInfo? best;
-    bool hasFreshResponse = false;
     Timer? settleTimer;
     final List<String> diagnostics = <String>[];
 
@@ -1632,9 +1627,6 @@ class AppUpdateService {
           best = parsed;
           bestFromFresh = !isCdn;
           bestFromAuth = isAuth;
-        }
-        if (!isCdn) {
-          hasFreshResponse = true;
         }
         final bool foundNewer =
             best != null && compareSemver(best!.tag, currentVersion) > 0;

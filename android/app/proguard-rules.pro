@@ -68,13 +68,10 @@
 -keep class com.google.crypto.tink.** { *; }
 -dontwarn com.google.crypto.tink.**
 
-# --- 5. Flutter 社区插件、WebView、相机与扫码 JNI ---
+# --- 5. Flutter 社区插件与 WebView ---
 -keep class dev.fluttercommunity.** { *; }
 -keep class com.mr.flutter.plugin.filepicker.** { *; }
 -keep class androidx.webkit.** { *; }
--keep class androidx.camera.** { *; }
--keep class com.google.zxing.** { *; }
--dontwarn com.google.zxing.**
 
 -keepclasseswithmembernames class * {
     native <methods>;

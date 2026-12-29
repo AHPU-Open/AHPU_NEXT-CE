@@ -322,8 +322,10 @@ class _AhpuNextAppState extends State<AhpuNextApp>
   }
 
   void _persistTheme() {
-    unawaited(
-      _cache.put('settings', _themeCacheKey, _themeController.config.toJson()),
+    _cache.putDebounced(
+      'settings',
+      _themeCacheKey,
+      _themeController.config.toJson(),
     );
   }
 
@@ -335,6 +337,7 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       // 仅在真正退后台时刷盘并触发小组件重载（避免 inactive + paused 双触发消耗 2 倍 WidgetKit 配额）
+      unawaited(_cache.flush('settings'));
       _syncWidgetsNow();
     }
   }
