@@ -169,10 +169,22 @@ class AhpuAuthEngine {
         _authBase,
         serviceUrl ?? CampusServiceUrl.ehall,
       );
+      final Uri loginUri = Uri.parse(targetLogin);
       final List<Cookie> existing = await pool.cookieJar.loadForRequest(
-        Uri.parse(targetLogin),
+        loginUri,
       );
-      if (existing.isEmpty) {
+      final bool hasSession = existing.any(
+        (Cookie c) =>
+            c.name.toUpperCase() == 'SESSION' && c.value.trim().isNotEmpty,
+      );
+      final bool hasStaleTgc = existing.any(
+        (Cookie c) =>
+            c.name.toUpperCase() == 'CASTGC' && c.value.trim().isNotEmpty,
+      );
+      if (!hasSession || hasStaleTgc) {
+        if (hasStaleTgc) {
+          await pool.clearHostCookies(loginUri.host);
+        }
         await pool.sendCampus(
           RequestOptions(
             path: targetLogin,
@@ -269,6 +281,12 @@ class AhpuAuthEngine {
 
     try {
       if (verifyOnline) {
+        // 等待旧凭据在途的 CAS 表单提交排空，防止清 Cookie 后复用旧账号 SSO 票根
+        final Future<void>? prevSubmit = _casSubmitInflight;
+        if (prevSubmit != null) {
+          await prevSubmit.catchError((Object _) {});
+          if (myEpoch != _authEpoch) return;
+        }
         final String cleanCaptcha = (captchaCode ?? '').trim();
         if (cleanCaptcha.isEmpty && !preserveExistingCookies) {
           await pool.clearAllCookies();
@@ -446,23 +464,26 @@ class AhpuAuthEngine {
     }
 
     final PortalCredential? prev = credential.value;
-    final String pwdHint = passwordHint ?? '';
+    final String pwdHint = (passwordHint ?? '').trim();
+    final bool sameUserAsPrev =
+        prev != null &&
+        (resolvedSid.isEmpty || resolvedSid == prev.studentId);
     final PortalCredential next;
     if (resolvedSid.isNotEmpty && pwdHint.isNotEmpty) {
       next = PortalCredential(
         studentId: resolvedSid,
         password: pwdHint,
-        displayName: prev?.displayName,
+        displayName: sameUserAsPrev ? prev.displayName : null,
         isWebSession: false,
       );
-    } else if (prev != null && prev.hasPassword) {
-      // 已有账密凭据时执行网页补签：保留原账密以便后续自动免密续期
+    } else if (sameUserAsPrev && prev.hasPassword) {
+      // 同一账号执行网页补签：保留原账密以便后续自动免密续期
       next = prev;
     } else {
       next = PortalCredential(
         studentId: resolvedSid.isNotEmpty ? resolvedSid : '网页认证用户',
         password: '',
-        displayName: prev?.displayName,
+        displayName: sameUserAsPrev ? prev.displayName : null,
         isWebSession: true,
       );
     }
@@ -586,41 +607,93 @@ class AhpuAuthEngine {
       throw const CampusCredentialError('通行密钥格式无效或已损坏，请重新导出');
     }
     final bool hasTgc = decoded.castgc != null && decoded.castgc!.isNotEmpty;
-    if (hasTgc) {
-      final Cookie tgcCookie = Cookie('CASTGC', decoded.castgc!)
-        ..path = '/authserver'
-        ..httpOnly = true
-        ..secure = true;
-      await pool.cookieJar.saveFromResponse(
-        Uri.parse('$_authBase$_loginPath'),
-        <Cookie>[tgcCookie],
-      );
-    }
 
     if (decoded.password.isEmpty && hasTgc) {
-      // 纯网页会话模式导出的 ahpukey2:，直接复用 CASTGC 验活并落盘
+      // 纯网页会话模式导出的 ahpukey2:，在隔离的 epoch 事务中清旧会话并复用 CASTGC 验活
+      final bool hadPrev = credential.value != null;
+      final Uri loginUri = Uri.parse('$_authBase$_loginPath');
+      final List<Cookie> prevCasCookies = await pool.cookieJar
+          .loadForRequest(loginUri)
+          .catchError((Object _) => <Cookie>[]);
+      status.value = AuthStatus.authenticating;
+      _authEpoch++;
+      final int myEpoch = _authEpoch;
+      _serviceSessions.clear();
       final PortalCredential webCred = PortalCredential(
         studentId: decoded.studentId,
         password: '',
         displayName: decoded.displayName,
         isWebSession: true,
       );
-      if (verifyOnline) {
-        await _casAcquireLanding(CampusServiceUrl.ehall, webCred);
+      try {
+        await pool.clearAllCookies();
+        final Cookie tgcCookie = Cookie('CASTGC', decoded.castgc!)
+          ..path = '/authserver'
+          ..httpOnly = true
+          ..secure = true;
+        await pool.cookieJar.saveFromResponse(loginUri, <Cookie>[tgcCookie]);
+        if (verifyOnline) {
+          await _casAcquireLanding(CampusServiceUrl.ehall, webCred);
+        }
+        if (myEpoch != _authEpoch) return;
+        await vault.write(
+          _credKey,
+          jsonEncode(<String, Object?>{
+            'sid': webCred.studentId,
+            'pwd': '',
+            'webSession': true,
+            if (webCred.displayName != null) 'name': webCred.displayName,
+          }),
+        );
+        if (myEpoch != _authEpoch) return;
+        _serviceSessions.clear();
+        credential.value = webCred;
+        status.value = AuthStatus.bound;
+        _log.info('auth.passkey_v2_session_imported');
+      } catch (error) {
+        if (myEpoch == _authEpoch) {
+          await pool.clearAllCookies();
+          if (prevCasCookies.isNotEmpty) {
+            await pool.cookieJar
+                .saveFromResponse(loginUri, prevCasCookies)
+                .catchError((Object _) {});
+          }
+          status.value = hadPrev ? AuthStatus.bound : AuthStatus.unbound;
+        }
+        rethrow;
       }
-      await vault.write(
-        _credKey,
-        jsonEncode(<String, Object?>{
-          'sid': webCred.studentId,
-          'pwd': '',
-          'webSession': true,
-          if (webCred.displayName != null) 'name': webCred.displayName,
-        }),
-      );
-      _serviceSessions.clear();
-      credential.value = webCred;
-      status.value = AuthStatus.bound;
-      _log.info('auth.passkey_v2_session_imported');
+      return;
+    }
+
+    if (hasTgc) {
+      // 清除其他子系统与旧账号 Cookie，仅注入新导入的 CASTGC 后再验活
+      final Uri loginUri = Uri.parse('$_authBase$_loginPath');
+      final List<Cookie> prevCasCookies = await pool.cookieJar
+          .loadForRequest(loginUri)
+          .catchError((Object _) => <Cookie>[]);
+      await pool.clearAllCookies();
+      final Cookie tgcCookie = Cookie('CASTGC', decoded.castgc!)
+        ..path = '/authserver'
+        ..httpOnly = true
+        ..secure = true;
+      await pool.cookieJar.saveFromResponse(loginUri, <Cookie>[tgcCookie]);
+      try {
+        await bindCredentials(
+          studentId: decoded.studentId,
+          password: decoded.password,
+          displayName: decoded.displayName,
+          verifyOnline: verifyOnline,
+          preserveExistingCookies: true,
+        );
+      } catch (_) {
+        await pool.clearAllCookies();
+        if (prevCasCookies.isNotEmpty) {
+          await pool.cookieJar
+              .saveFromResponse(loginUri, prevCasCookies)
+              .catchError((Object _) {});
+        }
+        rethrow;
+      }
       return;
     }
 
@@ -629,7 +702,7 @@ class AhpuAuthEngine {
       password: decoded.password,
       displayName: decoded.displayName,
       verifyOnline: verifyOnline,
-      preserveExistingCookies: hasTgc,
+      preserveExistingCookies: false,
     );
   }
 
@@ -784,10 +857,22 @@ class AhpuAuthEngine {
   ) async {
     final String traceId = AppLog.nextTraceId();
     for (int attempt = 0; attempt < 2; attempt++) {
-      final TSession session = await ensureService(
-        contract,
-        forceRefresh: attempt > 0,
-      );
+      final TSession session;
+      try {
+        session = await ensureService(
+          contract,
+          forceRefresh: attempt > 0,
+        );
+      } on CampusAuthError catch (err) {
+        final bool isWebVpnStale =
+            err.stage == 'webvpn.fallback' || err.stage == 'webvpn.exchange';
+        if (isWebVpnStale) {
+          _serviceSessions.remove(const WebVpnContract().id);
+          _serviceSessions.remove(contract.id);
+          if (attempt == 0) continue;
+        }
+        rethrow;
+      }
       final RequestOptions req = buildRequest();
       contract.applyAuth(req, session);
       try {
@@ -920,6 +1005,11 @@ class AhpuAuthEngine {
       if (refreshing != null) {
         return (await refreshing) as TSession;
       }
+      // 若已有普通建链在途，先等待其结束再发起 forceRefresh，避免双会话竞争 JSESSIONID
+      final Future<Object?>? inflight = _establishInflight[contract.id];
+      if (inflight != null) {
+        await inflight.catchError((Object _) => null);
+      }
     } else {
       final Future<Object?>? inflight = _establishInflight[contract.id];
       if (inflight != null) {
@@ -989,7 +1079,9 @@ class AhpuAuthEngine {
         contract.casServiceUrl,
         cred,
       );
-      final TSession session = await contract.establish(pool, landingUri);
+      final TSession session = contract.id == 'ahpu.jwxt'
+          ? await _runWithJwxtThrottle(() => contract.establish(pool, landingUri))
+          : await contract.establish(pool, landingUri);
       if (expectedEpoch != _authEpoch) {
         throw CampusAuthError(
           '账号状态已变更，请重试',

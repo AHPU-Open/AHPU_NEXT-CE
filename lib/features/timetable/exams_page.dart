@@ -461,12 +461,15 @@ class _ExamsPageState extends State<ExamsPage> {
             onPressed: _showAddExamSheet,
             icon: const Icon(Icons.add_rounded),
           ),
-          IconButton(
-            tooltip: '刷新考试安排',
-            onPressed: widget.controller.loading
-                ? null
-                : () => widget.controller.sync(),
-            icon: const Icon(Icons.refresh_rounded),
+          ListenableBuilder(
+            listenable: widget.controller,
+            builder: (BuildContext context, _) => IconButton(
+              tooltip: '刷新考试安排',
+              onPressed: widget.controller.loading
+                  ? null
+                  : () => widget.controller.sync(),
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           ),
         ],
       ),

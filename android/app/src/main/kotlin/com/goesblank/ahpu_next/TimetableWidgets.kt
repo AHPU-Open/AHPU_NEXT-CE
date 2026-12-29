@@ -279,6 +279,59 @@ private fun resolveWidgetRuntimeState(
         )
     }
 
+    val upcomingTodayIdx = payload.upcomingDays.indexWhere { it.isoDate == todayIso }
+    if (upcomingTodayIdx >= 0) {
+        val todaySlot = payload.upcomingDays[upcomingTodayIdx]
+        val tomorrowSlot = payload.upcomingDays.getOrNull(upcomingTodayIdx + 1)
+        val activeCourses = todaySlot.courses.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
+        val activeExams = todaySlot.exams.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
+        val derivedTomorrow = tomorrowSlot?.courses.orEmpty()
+        val derivedTomorrowExams = tomorrowSlot?.exams.orEmpty()
+        val dayDelta = upcomingTodayIdx
+        val shiftedUpcoming = payload.upcomingExams.mapNotNull { ex ->
+            val nextLeft = ex.daysLeft - dayDelta
+            if (nextLeft < 0) null else ex.copy(daysLeft = nextLeft)
+        }
+        val inSameWeek = payload.weekDays.any { it.isoDate == todayIso }
+        val shortTitle = if (todaySlot.dateText.isNotEmpty()) {
+            "今天 ${todaySlot.dateText}"
+        } else {
+            "今天"
+        }
+        val tomorrowHeader = if (tomorrowSlot != null && tomorrowSlot.dateText.isNotEmpty()) {
+            "明天 ${tomorrowSlot.dateText}"
+        } else {
+            "明天"
+        }
+        return WidgetRuntimeState(
+            payload = payload,
+            palette = palette,
+            nowMinutes = nowMin,
+            todayDayOfWeek = todayDow,
+            isStaleCrossDay = false,
+            isStaleWeek = !inSameWeek,
+            effectiveNextDayTitle = "",
+            effectiveNextDayCourses = emptyList(),
+            todayShortTitle = shortTitle,
+            todayDualHeader = shortTitle,
+            tomorrowDualHeader = tomorrowHeader,
+            activeTodayExams = activeExams,
+            effectiveTomorrowExams = derivedTomorrowExams,
+            upcomingExams = shiftedUpcoming,
+            activeTodayCourses = activeCourses,
+            finishedTodayCount = (todaySlot.courses.size - activeCourses.size).coerceAtLeast(0),
+            effectiveTomorrow = derivedTomorrow,
+            tomorrowHasEarlyEight = derivedTomorrow.any { it.startNode == 1 },
+            effectiveWeather = baseWeather.copy(
+                enabled = false,
+                tempText = "",
+                condLabel = "",
+                tomorrowText = "",
+                tip = "",
+            ),
+        )
+    }
+
     if (isNextDay) {
         val promotedToday = payload.tomorrow
         val activeCourses = promotedToday.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }

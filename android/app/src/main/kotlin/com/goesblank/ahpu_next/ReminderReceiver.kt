@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,11 +20,22 @@ import org.json.JSONObject
  */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
-            intent.action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-            intent.action == Intent.ACTION_TIME_CHANGED
+        val action = intent.action
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED ||
+            action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
         ) {
-            ReminderScheduler.rescheduleFromStore(context)
+            val pending = goAsync()
+            val appCtx = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    ReminderScheduler.rescheduleFromStore(appCtx)
+                } finally {
+                    pending.finish()
+                }
+            }
             return
         }
         val title = intent.getStringExtra(EXTRA_TITLE) ?: return
@@ -96,6 +110,7 @@ object ReminderScheduler {
 
     fun rescheduleFromStore(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        cancelExisting(context, prefs.getString(KEY_IDS, "") ?: "")
         val raw = prefs.getString(KEY_PAYLOAD, null) ?: return
         val parsed = runCatching { JSONObject(raw) }.getOrNull() ?: return
         scheduleJson(context, parsed)
@@ -142,7 +157,12 @@ object ReminderScheduler {
             val triggerAt = obj.optLong("triggerAtMs", 0L)
             if (triggerAt <= nowMs) continue
             val rawId = obj.optInt("id", 2000 + i)
-            val id = REMINDER_ID_BASE + (rawId and REMINDER_ID_MASK)
+            var id = REMINDER_ID_BASE + (rawId and REMINDER_ID_MASK)
+            var probe = 0
+            while (ids.contains(id) && probe < 64) {
+                probe++
+                id = REMINDER_ID_BASE + ((id - REMINDER_ID_BASE + 1) and REMINDER_ID_MASK)
+            }
             if (ids.contains(id)) continue
             val title = obj.optString("title", "课表提醒")
             val body = obj.optString("body", "")

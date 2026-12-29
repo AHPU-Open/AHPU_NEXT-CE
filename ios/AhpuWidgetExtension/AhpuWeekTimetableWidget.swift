@@ -8,11 +8,48 @@ import WidgetKit
 /// - `colorGrid`：彩色周课表网格（周一~周五/周日多列彩色色块，一眼看清全周满课与空课）。
 ///
 /// 与 `AhpuTimetableWidget` 共享同一个 `AhpuWidgetExtension.appex`，不占用额外 App ID。
+/// 专为本周总览小组件设计的极简 2-entry Provider（当前 + 次日 00:01，`.atEnd` 策略），
+/// 相比复用单日 15-entry Provider 降低约 7 倍扩展归档峰值内存，严守 30 MB 红线。
+struct AhpuWeekTimetableProvider: TimelineProvider {
+  func placeholder(in context: Context) -> AhpuTimetableEntry {
+    AhpuTimetableEntry(date: Date(), payload: nil, skinBg: nil, skinSticker: nil)
+  }
+
+  func getSnapshot(in context: Context, completion: @escaping (AhpuTimetableEntry) -> Void) {
+    completion(makeEntry(at: Date()))
+  }
+
+  func getTimeline(in context: Context, completion: @escaping (Timeline<AhpuTimetableEntry>) -> Void) {
+    let now = Date()
+    let cal = Calendar.current
+    let payload = AhpuWidgetPayload.parse(AhpuSharedStore.loadPayload())
+    let bg = AhpuSharedStore.loadSharedImage(filename: AhpuSharedStore.skinBgFilename)
+    let sticker = AhpuSharedStore.loadSharedImage(filename: AhpuSharedStore.skinStickerFilename)
+    var dates: [Date] = [now]
+    if let tomorrowStart = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) {
+      dates.append(tomorrowStart.addingTimeInterval(60))
+    }
+    let entries = dates.map { d in
+      AhpuTimetableEntry(date: d, payload: payload, skinBg: bg, skinSticker: sticker)
+    }
+    completion(Timeline(entries: entries, policy: .atEnd))
+  }
+
+  private func makeEntry(at date: Date) -> AhpuTimetableEntry {
+    AhpuTimetableEntry(
+      date: date,
+      payload: AhpuWidgetPayload.parse(AhpuSharedStore.loadPayload()),
+      skinBg: AhpuSharedStore.loadSharedImage(filename: AhpuSharedStore.skinBgFilename),
+      skinSticker: AhpuSharedStore.loadSharedImage(filename: AhpuSharedStore.skinStickerFilename)
+    )
+  }
+}
+
 struct AhpuWeekTimetableWidget: Widget {
   let kind: String = "AhpuWeekTimetableWidget"
 
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: kind, provider: AhpuTimetableProvider()) { entry in
+    StaticConfiguration(kind: kind, provider: AhpuWeekTimetableProvider()) { entry in
       AhpuWeekTimetableWidgetView(entry: entry)
         .widgetURL(URL(string: "\(AhpuSharedStore.urlScheme)://timetable"))
     }
@@ -53,7 +90,9 @@ private struct AhpuWeekTimetableWidgetView: View {
     ) {
       if let payload = entry.payload {
         let state = AhpuWidgetRuntimeState.resolve(payload: payload, at: entry.date)
-        if state.isStaleCrossDay {
+        let isStaleWeek = state.isStaleCrossDay ||
+          (!payload.weekDays.isEmpty && !payload.weekDays.contains { $0.isoDate == state.todayIso })
+        if isStaleWeek {
           staleWeekPlaceholder(payload: payload, theme: theme)
         } else {
           VStack(alignment: .leading, spacing: 7) {
@@ -77,16 +116,14 @@ private struct AhpuWeekTimetableWidgetView: View {
     state: AhpuWidgetRuntimeState,
     theme: AhpuWidgetTheme
   ) -> some View {
+    let weekPrefix = payload.weekLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      ? (payload.week > 0 ? "第\(payload.week)周" : "本周")
+      : payload.weekLabel.trimmingCharacters(in: .whitespacesAndNewlines)
     HStack(spacing: 6) {
-      Text("第\(payload.week)周 · 本周课表")
+      Text("\(weekPrefix) · 本周课表")
         .font(.system(size: 12.5, weight: .bold))
         .foregroundColor(theme.accent)
-      if !payload.weekLabel.isEmpty {
-        Text(payload.weekLabel)
-          .font(.system(size: 10, weight: .medium))
-          .foregroundColor(theme.tertiaryText)
-          .lineLimit(1)
-      }
+        .lineLimit(1)
       Spacer(minLength: 4)
       if payload.prefs.showWeather && payload.weather.enabled && !payload.weather.tempText.isEmpty {
         Text("\(payload.weather.condLabel) \(payload.weather.tempText)")

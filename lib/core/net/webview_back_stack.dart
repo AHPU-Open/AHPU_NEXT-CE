@@ -1,3 +1,16 @@
+/// 判断 WebView 主帧资源错误是否属于良性取消/重定向中断（Android `ERR_ABORTED`、iOS `-999` / `102`）。
+bool isBenignWebViewResourceError({
+  required int errorCode,
+  required String description,
+}) {
+  if (errorCode == -999 || errorCode == 102) return true;
+  final String desc = description.toUpperCase();
+  return desc.contains('ERR_ABORTED') ||
+      desc.contains('ERR_UNKNOWN_URL_SCHEME') ||
+      desc.contains('NSURLERRORDOMAIN') && desc.contains('-999') ||
+      desc.contains('WEBKITERRORDOMAIN') && desc.contains('102');
+}
+
 /// 追踪 WebView 逻辑浏览栈，吸收入口自动重定向并阻断「返回 → 反弹」死循环。
 ///
 /// 供微校园服务页、第二课堂网页版及体测网页承载页共用，避免跨 feature 依赖。

@@ -206,17 +206,9 @@ class TimetableController extends ChangeNotifier {
     if (snap == null) return const <ScheduledClass>[];
     final DateTime? effectiveDate = _resolveSwappedSourceDate(date);
     if (effectiveDate == null) return const <ScheduledClass>[];
-    DateTime? matchedStart;
-    for (final EamsTermOption t in _terms) {
-      if (t.termCode == snap.termCode && t.startDateTime != null) {
-        matchedStart = t.startDateTime;
-        break;
-      }
-    }
     final AhpuSemesterCalendar sem = AhpuCalendar.semesterForTermCode(
       snap.termCode,
       fallbackDate: effectiveDate,
-      customStartDate: matchedStart,
     );
     final int week = sem.weekOf(effectiveDate);
     if (week < 1 || week > sem.maxWeeks) return const <ScheduledClass>[];
@@ -397,8 +389,7 @@ class TimetableController extends ChangeNotifier {
               ? '教务课表访问频率受限，请稍候 3 秒后重试（已保留本地缓存课表）'
               : '教务课表入口暂未就绪，请稍后重试（已保留本地缓存课表）',
           code: entryRateLimited ? 'eams_rate_limited' : 'eams_entry_missing_ids',
-          service: _courseContract.id,
-          endpoint: _courseEntryPath,
+          stage: '${_courseContract.id}:$_courseEntryPath',
         );
       }
 
@@ -476,8 +467,7 @@ class TimetableController extends ChangeNotifier {
         throw CampusServiceError(
           '教务课表请求频率受限，请稍后重试（已保留本地缓存课表）',
           code: 'eams_rate_limited',
-          service: _courseContract.id,
-          endpoint: _courseTablePath,
+          stage: '${_courseContract.id}:$_courseTablePath',
         );
       }
 
@@ -493,8 +483,7 @@ class TimetableController extends ChangeNotifier {
         throw CampusServiceError(
           '教务课表返回内容异常，已自动保留原缓存课表，请稍后重试',
           code: 'eams_table_unexpected_empty',
-          service: _courseContract.id,
-          endpoint: _courseTablePath,
+          stage: '${_courseContract.id}:$_courseTablePath',
         );
       }
       final bool sameTerm = _snapshot?.termCode == effectiveTerm;

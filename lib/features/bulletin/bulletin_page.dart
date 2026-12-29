@@ -181,12 +181,15 @@ class _BulletinPageState extends State<BulletinPage> {
             onPressed: _openSubscriptionSheet,
             icon: const Icon(Icons.bookmark_add_outlined),
           ),
-          IconButton(
-            tooltip: '刷新公告',
-            onPressed: widget.controller.loading
-                ? null
-                : widget.controller.refresh,
-            icon: const Icon(Icons.refresh_rounded),
+          ListenableBuilder(
+            listenable: widget.controller,
+            builder: (BuildContext context, _) => IconButton(
+              tooltip: '刷新公告',
+              onPressed: widget.controller.loading
+                  ? null
+                  : widget.controller.refresh,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           ),
         ],
       ),

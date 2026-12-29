@@ -13,6 +13,7 @@ class ScoreRecord {
     this.usualScore = '',
     this.finalScore = '',
     this.category = '',
+    this.examType = '',
     this.passed = true,
   });
 
@@ -25,14 +26,21 @@ class ScoreRecord {
   final String usualScore;
   final String finalScore;
   final String category;
+  final String examType;
   final bool passed;
 
   double? get numericScore => parseScoreNumber(score);
   double get numericCredit => double.tryParse(credit) ?? 0.0;
   double? get numericGpa => double.tryParse(gradePoint);
 
-  /// 用于新成绩增量比对的稳定唯一键。
-  String get stableKey => '$term|$courseCode|$courseName';
+  /// 课程维度去重键（用于补考/重修同课多行合并统计）。
+  String get courseIdentityKey =>
+      courseCode.trim().isNotEmpty ? courseCode.trim() : courseName.trim();
+
+  /// 用于新成绩增量比对的稳定唯一键（包含考试性质以识别同课补考/重修新出分）。
+  String get stableKey => examType.trim().isEmpty
+      ? '$term|$courseCode|$courseName'
+      : '$term|$courseCode|$courseName|${examType.trim()}';
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'term': term,
@@ -44,6 +52,7 @@ class ScoreRecord {
     'usualScore': usualScore,
     'finalScore': finalScore,
     'category': category,
+    if (examType.isNotEmpty) 'examType': examType,
     'passed': passed,
   };
 
@@ -57,6 +66,7 @@ class ScoreRecord {
     usualScore: '${json['usualScore'] ?? ''}',
     finalScore: '${json['finalScore'] ?? ''}',
     category: '${json['category'] ?? ''}',
+    examType: '${json['examType'] ?? ''}',
     passed: json['passed'] as bool? ?? true,
   );
 }
@@ -281,7 +291,7 @@ class AcademicSnapshot {
   }
 }
 
-/// 将百分制或五级制成绩换算为数值用于均分统计。
+/// 将百分制或五级制成绩换算为数值（五级制代表分与安工程校教字〔2018〕61号 4.0 档位中值对齐）。
 double? parseScoreNumber(String raw) {
   final String t = raw.trim();
   if (t.isEmpty || t == '--') return null;
@@ -289,9 +299,9 @@ double? parseScoreNumber(String raw) {
   if (direct != null) return direct;
   return switch (t) {
     '优秀' || '优' => 95.0,
-    '良好' || '良' => 85.0,
-    '中等' || '中' => 75.0,
-    '及格' || '合格' || '通过' => 65.0,
+    '良好' || '良' => 79.0,
+    '中等' || '中' => 70.0,
+    '及格' || '合格' || '通过' => 61.0,
     '不及格' || '不合格' || '未通过' => 50.0,
     _ => null,
   };

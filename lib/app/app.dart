@@ -167,9 +167,21 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     }
   }
 
+  String? _lastHandledSkinPath;
+  DateTime? _lastHandledSkinAt;
+  String? _lastSyncedWidgetPayload;
+
   void _handleIncomingSkinFile(String filePath) {
     final String trimmed = filePath.trim();
     if (!mounted || trimmed.isEmpty) return;
+    final DateTime now = DateTime.now();
+    if (_lastHandledSkinPath == trimmed &&
+        _lastHandledSkinAt != null &&
+        now.difference(_lastHandledSkinAt!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastHandledSkinPath = trimmed;
+    _lastHandledSkinAt = now;
     _router.go('/');
     unawaited(
       _router.push(
@@ -289,7 +301,7 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     }
   }
 
-  void _syncWidgetsNow() {
+  void _syncWidgetsNow({bool force = false}) {
     _widgetSyncTimer?.cancel();
     final String payload = encodeWidgetSyncPayload(
       timetable: _timetableController,
@@ -297,6 +309,10 @@ class _AhpuNextAppState extends State<AhpuNextApp>
       themeConfig: _themeController.config,
       electricity: _electricityController,
     );
+    if (!force && payload == _lastSyncedWidgetPayload) {
+      return;
+    }
+    _lastSyncedWidgetPayload = payload;
     unawaited(NativeBridge.instance.syncWidgets(payload));
   }
 
@@ -315,10 +331,10 @@ class _AhpuNextAppState extends State<AhpuNextApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && widget.autoRefreshWeather) {
       unawaited(_weatherController.refresh());
-      _syncWidgetsNow();
-    } else if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
-      // 上划回桌面看小组件瞬间立刻刷盘并触发 WidgetCenter.reloadAllTimelines
+      _syncWidgetsNow(force: true);
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // 仅在真正退后台时刷盘并触发小组件重载（避免 inactive + paused 双触发消耗 2 倍 WidgetKit 配额）
       _syncWidgetsNow();
     }
   }

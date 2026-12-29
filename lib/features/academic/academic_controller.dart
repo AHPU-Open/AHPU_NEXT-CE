@@ -713,6 +713,11 @@ class AcademicController extends ChangeNotifier {
             (String h) => h == '绩点' || h.endsWith('绩点'),
           );
           final int catCol = headers.indexWhere((String h) => h.contains('课程类别'));
+          final int examTypeCol = _firstCol(headers, const <String>[
+            '考试性质',
+            '成绩类型',
+            '修读方式',
+          ]);
           final String resolvedFallbackTerm = normalizeEamsTerm(
             (fallbackTerm != null && fallbackTerm.trim().isNotEmpty)
                 ? fallbackTerm
@@ -761,6 +766,9 @@ class AcademicController extends ChangeNotifier {
                     : '',
                 category: catCol >= 0 && catCol < cells.length
                     ? cells[catCol].trim()
+                    : '',
+                examType: examTypeCol >= 0 && examTypeCol < cells.length
+                    ? cells[examTypeCol].trim()
                     : '',
                 passed: isScorePassed(
                   scoreText: scoreText,
@@ -888,49 +896,84 @@ class _GradeFetchAttempt {
 }
 
 class _StatsAcc {
-  int count = 0;
-  int passed = 0;
-  double scoreSum = 0;
-  int scoreCount = 0;
-  double weightedScoreSum = 0;
-  double weightedCredits = 0;
-  double gpaWeightedSum = 0;
-  double gpaCredits = 0;
-  double totalCredits = 0;
+  final Map<String, ScoreRecord> _bestByCourse = <String, ScoreRecord>{};
+  int _anonIndex = 0;
 
   void add(ScoreRecord s) {
-    count++;
-    if (s.passed) passed++;
-    final double credit = s.numericCredit;
-    if (credit > 0) totalCredits += credit;
-    final double? numScore = s.numericScore;
-    if (numScore != null) {
-      scoreSum += numScore;
-      scoreCount++;
-      if (credit > 0) {
-        weightedScoreSum += numScore * credit;
-        weightedCredits += credit;
-      }
-    }
-    final double? gp = s.numericGpa;
-    if (gp != null && credit > 0) {
-      gpaWeightedSum += gp * credit;
-      gpaCredits += credit;
+    final String baseKey = s.courseIdentityKey;
+    final String key = baseKey.isNotEmpty ? baseKey : '__anon_${_anonIndex++}';
+    final ScoreRecord? prev = _bestByCourse[key];
+    if (prev == null || _isBetterAttempt(s, prev)) {
+      _bestByCourse[key] = s;
     }
   }
 
-  String get weightedAvg =>
-      weightedCredits > 0 ? (weightedScoreSum / weightedCredits).toStringAsFixed(2) : '--';
+  static bool _isBetterAttempt(ScoreRecord candidate, ScoreRecord existing) {
+    if (candidate.passed != existing.passed) return candidate.passed;
+    final double candGp = candidate.numericGpa ?? -1.0;
+    final double prevGp = existing.numericGpa ?? -1.0;
+    if ((candGp - prevGp).abs() > 1e-6) return candGp > prevGp;
+    final double candScore = candidate.numericScore ?? -1.0;
+    final double prevScore = existing.numericScore ?? -1.0;
+    return candScore >= prevScore;
+  }
 
-  String get arithmeticAvg =>
-      scoreCount > 0 ? (scoreSum / scoreCount).toStringAsFixed(2) : '--';
+  int get count => _bestByCourse.length;
 
-  String get computedGpa =>
-      gpaCredits > 0 ? (gpaWeightedSum / gpaCredits).toStringAsFixed(2) : '--';
+  int get passed =>
+      _bestByCourse.values.where((ScoreRecord s) => s.passed).length;
 
-  String get creditsText => totalCredits > 0
-      ? (totalCredits == totalCredits.roundToDouble()
-            ? totalCredits.toStringAsFixed(0)
-            : totalCredits.toStringAsFixed(1))
-      : '--';
+  String get weightedAvg {
+    double sum = 0;
+    double credits = 0;
+    for (final ScoreRecord s in _bestByCourse.values) {
+      final double credit = s.numericCredit;
+      final double? score = s.numericScore;
+      if (credit > 0 && score != null) {
+        sum += score * credit;
+        credits += credit;
+      }
+    }
+    return credits > 0 ? (sum / credits).toStringAsFixed(2) : '--';
+  }
+
+  String get arithmeticAvg {
+    double sum = 0;
+    int n = 0;
+    for (final ScoreRecord s in _bestByCourse.values) {
+      final double? score = s.numericScore;
+      if (score != null) {
+        sum += score;
+        n++;
+      }
+    }
+    return n > 0 ? (sum / n).toStringAsFixed(2) : '--';
+  }
+
+  String get computedGpa {
+    double sum = 0;
+    double credits = 0;
+    for (final ScoreRecord s in _bestByCourse.values) {
+      final double credit = s.numericCredit;
+      final double? gp = s.numericGpa;
+      if (credit > 0 && gp != null) {
+        sum += gp * credit;
+        credits += credit;
+      }
+    }
+    return credits > 0 ? (sum / credits).toStringAsFixed(2) : '--';
+  }
+
+  String get creditsText {
+    double total = 0;
+    for (final ScoreRecord s in _bestByCourse.values) {
+      final double credit = s.numericCredit;
+      if (credit > 0) total += credit;
+    }
+    return total > 0
+        ? (total == total.roundToDouble()
+              ? total.toStringAsFixed(0)
+              : total.toStringAsFixed(1))
+        : '--';
+  }
 }

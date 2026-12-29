@@ -192,16 +192,19 @@ class _PeTestPageState extends State<PeTestPage> {
         ..setNavigationDelegate(
           NavigationDelegate(
             onProgress: (int p) {
-              if (mounted) setState(() => _progress = p / 100.0);
+              if (!mounted || mySeq != _loadSeq) return;
+              setState(() => _progress = p / 100.0);
             },
             onPageStarted: (String url) {
+              if (!mounted || mySeq != _loadSeq) return;
               _pageStarted = true;
               _currentMainUrl = url;
               _backTracker.onNavigated(url);
-              if (mounted && _error != null) setState(() => _error = null);
+              if (_error != null) setState(() => _error = null);
               unawaited(_refreshBackState());
             },
             onUrlChange: (UrlChange change) {
+              if (!mounted || mySeq != _loadSeq) return;
               final String? url = change.url;
               if (url != null) {
                 _currentMainUrl = url;
@@ -210,6 +213,7 @@ class _PeTestPageState extends State<PeTestPage> {
               unawaited(_refreshBackState());
             },
             onPageFinished: (String url) {
+              if (!mounted || mySeq != _loadSeq) return;
               _loadTimeoutTimer?.cancel();
               _currentMainUrl = url;
               _backTracker.onPageFinished(url);
@@ -249,6 +253,7 @@ class _PeTestPageState extends State<PeTestPage> {
               return NavigationDecision.navigate;
             },
             onHttpError: (HttpResponseError err) {
+              if (!mounted || mySeq != _loadSeq) return;
               final int status = err.response?.statusCode ?? 0;
               final String errUrl = err.request?.uri.toString() ?? '';
               final bool isFatal = PeTestPage.isFatalMainFrameHttpError(
@@ -281,10 +286,13 @@ class _PeTestPageState extends State<PeTestPage> {
               });
             },
             onWebResourceError: (WebResourceError err) {
-              if (err.isForMainFrame == false || !mounted) return;
-              final String desc = err.description.toUpperCase();
-              if (desc.contains('ERR_ABORTED') ||
-                  desc.contains('ERR_UNKNOWN_URL_SCHEME')) {
+              if (err.isForMainFrame == false || !mounted || mySeq != _loadSeq) {
+                return;
+              }
+              if (isBenignWebViewResourceError(
+                errorCode: err.errorCode,
+                description: err.description,
+              )) {
                 return;
               }
               _log.warning(

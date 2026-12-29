@@ -46,12 +46,39 @@ class _AppUpdateSheetBody extends StatefulWidget {
   State<_AppUpdateSheetBody> createState() => _AppUpdateSheetBodyState();
 }
 
-class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
+class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody>
+    with WidgetsBindingObserver {
   String? _installError;
   bool _needInstallPermission = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _needInstallPermission) {
+      unawaited(_recheckInstallPermission());
+    }
+  }
+
+  Future<void> _recheckInstallPermission() async {
+    final bool canInstall = await NativeBridge.instance
+        .canRequestPackageInstalls();
+    if (!mounted) return;
+    if (canInstall && _needInstallPermission) {
+      setState(() {
+        _needInstallPermission = false;
+        _installError = null;
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     // 关闭弹窗不中断下载：若当前正在下载该版本，自动转入后台保活并保留通知栏进度
     final AppUpdateDownloadState st = widget.service.downloadState.value;
     if (st.isActive && st.matchesTag(widget.release.tag)) {
@@ -68,12 +95,17 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  Future<void> _openExternal(String url) async {
+  Future<void> _openExternal(
+    String url, {
+    ScaffoldMessengerState? messengerOverride,
+  }) async {
     final bool ok = await NativeBridge.instance.openExternalUrl(url);
-    if (!ok && mounted) {
+    if (!ok) {
       await Clipboard.setData(ClipboardData(text: url));
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      final ScaffoldMessengerState? messenger =
+          messengerOverride ??
+          (mounted ? ScaffoldMessenger.maybeOf(context) : null);
+      messenger?.showSnackBar(
         const SnackBar(content: Text('已复制链接到剪贴板，请在浏览器中打开')),
       );
     }
@@ -115,6 +147,12 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
   }
 
   Future<void> _triggerInstall(String apkPath) async {
+    if (mounted && (_installError != null || _needInstallPermission)) {
+      setState(() {
+        _installError = null;
+        _needInstallPermission = false;
+      });
+    }
     final bool canInstall = await NativeBridge.instance
         .canRequestPackageInstalls();
     if (!mounted) return;
@@ -180,7 +218,7 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
                   ),
                   if (hasValidChecksum)
                     PrismStatusChip(
-                      label: 'SHA-256 强校验',
+                      label: isIos ? '提供 SHA-256 校验值' : 'SHA-256 强校验',
                       backgroundColor: p.successContainer,
                       foregroundColor: p.onSuccessContainer,
                     ),
@@ -446,8 +484,15 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () {
+                        final ScaffoldMessengerState? messenger =
+                            ScaffoldMessenger.maybeOf(context);
                         Navigator.of(context).pop();
-                        unawaited(_openExternal(rel.htmlUrl));
+                        unawaited(
+                          _openExternal(
+                            rel.htmlUrl,
+                            messengerOverride: messenger,
+                          ),
+                        );
                       },
                       icon: const Icon(Icons.open_in_new_rounded, size: 16),
                       label: const Text(

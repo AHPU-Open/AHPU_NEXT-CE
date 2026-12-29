@@ -273,6 +273,7 @@ class NativeBridge {
         path: '${raw['path'] ?? ''}'.trim(),
         displayName: '${raw['displayName'] ?? ''}'.trim(),
         cancelled: raw['cancelled'] == true,
+        unsupported: raw['unsupported'] == true,
         error: raw['error']?.toString(),
       );
     } on MissingPluginException {
