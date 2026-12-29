@@ -259,18 +259,24 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       result(["ok": false, "unsupported": true])
 
     case "getLiveUpdateCapability":
-      IosLiveActivityController.shared.getCapability { cap in
-        result(cap)
+      Task { @MainActor in
+        IosLiveActivityController.shared.getCapability { cap in
+          result(cap)
+        }
       }
 
     case "getLiveUpdateStatus":
-      IosLiveActivityController.shared.getStatus { status in
-        result(status)
+      Task { @MainActor in
+        IosLiveActivityController.shared.getStatus { status in
+          result(status)
+        }
       }
 
     case "restoreLiveUpdate":
-      IosLiveActivityController.shared.restoreAndSync { status in
-        result(status)
+      Task { @MainActor in
+        IosLiveActivityController.shared.restoreAndSync { status in
+          result(status)
+        }
       }
 
     case "openLiveUpdateSettings":
@@ -279,8 +285,10 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
     case "previewLiveUpdate":
       let scenario = (args?["scenario"] as? String) ?? "class_upcoming"
       let useReal = (args?["useRealSchedule"] as? Bool) ?? false
-      IosLiveActivityController.shared.preview(scenario: scenario, useRealSchedule: useReal) { ok in
-        result(ok)
+      Task { @MainActor in
+        IosLiveActivityController.shared.preview(scenario: scenario, useRealSchedule: useReal) { ok in
+          result(ok)
+        }
       }
 
     case "syncWidgets":
@@ -290,7 +298,7 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
           AhpuSharedStore.savePayload(payloadJson)
           WidgetCenter.shared.reloadTimelines(ofKind: "AhpuTimetableWidget")
           WidgetCenter.shared.reloadTimelines(ofKind: "AhpuWeekTimetableWidget")
-          DispatchQueue.main.async {
+          Task { @MainActor in
             IosLiveActivityController.shared.syncFromPayload(payloadJson)
             result(true)
           }
