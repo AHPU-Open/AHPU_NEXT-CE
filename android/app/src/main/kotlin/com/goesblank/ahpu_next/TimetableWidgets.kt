@@ -279,7 +279,7 @@ private fun resolveWidgetRuntimeState(
         )
     }
 
-    val upcomingTodayIdx = payload.upcomingDays.indexWhere { it.isoDate == todayIso }
+    val upcomingTodayIdx = payload.upcomingDays.indexOfFirst { it.isoDate == todayIso }
     if (upcomingTodayIdx >= 0) {
         val todaySlot = payload.upcomingDays[upcomingTodayIdx]
         val tomorrowSlot = payload.upcomingDays.getOrNull(upcomingTodayIdx + 1)
