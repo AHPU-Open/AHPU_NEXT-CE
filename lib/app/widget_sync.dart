@@ -24,7 +24,11 @@ Map<String, dynamic> buildWidgetSyncPayload({
   final DateTime clock = now ?? DateTime.now();
   final DateTime today = DateTime(clock.year, clock.month, clock.day);
   final DateTime tomorrow = today.add(const Duration(days: 1));
-  final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(today);
+  final TimetableSnapshot? snap = timetable.snapshot;
+  final AhpuSemesterCalendar sem = AhpuCalendar.semesterForTermCode(
+    snap?.termCode,
+    fallbackDate: today,
+  );
   final int currentWeek = sem.weekOf(today).clamp(1, sem.maxWeeks);
 
   final HomeSchedulePlan plan = TimetableScheduleEngine.buildHomePlan(
@@ -34,7 +38,6 @@ Map<String, dynamic> buildWidgetSyncPayload({
 
   // 本周（周一至周日）课表与考试摘要，同步应用「整天调课」规则，供 4×6 小组件及跨天回退使用
   final List<Map<String, dynamic>> weekDays = <Map<String, dynamic>>[];
-  final TimetableSnapshot? snap = timetable.snapshot;
   final List<ExamItem> allExams = snap?.exams ?? const <ExamItem>[];
   final DateTime weekMonday = today.subtract(Duration(days: today.weekday - 1));
   for (int dow = 1; dow <= 7; dow++) {
@@ -78,7 +81,10 @@ Map<String, dynamic> buildWidgetSyncPayload({
   final List<Map<String, dynamic>> upcomingDays = <Map<String, dynamic>>[];
   for (int offset = 0; offset < 7; offset++) {
     final DateTime dayDate = today.add(Duration(days: offset));
-    final AhpuSemesterCalendar daySem = AhpuCalendar.semesterForDate(dayDate);
+    final AhpuSemesterCalendar daySem = AhpuCalendar.semesterForTermCode(
+      snap?.termCode,
+      fallbackDate: dayDate,
+    );
     final int dayWeek = daySem.weekOf(dayDate).clamp(1, daySem.maxWeeks);
     final List<ScheduledClass> dayClasses = snap == null
         ? const <ScheduledClass>[]

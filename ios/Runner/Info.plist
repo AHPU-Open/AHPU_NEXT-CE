@@ -98,6 +98,75 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>
+			<key>alt</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>app_icon_alt</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>mascot</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>app_icon_mascot</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>mascot_color</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>app_icon_mascot_color</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>starry</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>app_icon_starry</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>crest_ivory</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>app_icon_crest_ivory</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>crest_crimson</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>app_icon_crest_crimson</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>crest_minimal</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>app_icon_crest_minimal</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+		</dict>
+	</dict>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

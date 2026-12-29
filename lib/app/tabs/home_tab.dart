@@ -159,10 +159,16 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
 
   void _startMinuteTimer() {
     _minuteTimer?.cancel();
-    _minuteTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-      if (mounted) {
-        setState(() => _now = DateTime.now());
-      }
+    final DateTime now = DateTime.now();
+    final int secondsToNextMinute = (60 - now.second).clamp(1, 60);
+    _minuteTimer = Timer(Duration(seconds: secondsToNextMinute), () {
+      if (!mounted) return;
+      setState(() => _now = DateTime.now());
+      _minuteTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (mounted) {
+          setState(() => _now = DateTime.now());
+        }
+      });
     });
   }
 

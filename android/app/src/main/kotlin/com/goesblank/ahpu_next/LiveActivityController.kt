@@ -12,6 +12,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
@@ -25,42 +28,50 @@ class LiveActivityReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val appCtx = context.applicationContext
-        when (action) {
-            LiveActivityController.ACTION_REFRESH,
-            Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
-            Intent.ACTION_DATE_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED,
-            Intent.ACTION_TIME_CHANGED -> {
-                if (action == Intent.ACTION_DATE_CHANGED ||
-                    action == Intent.ACTION_MY_PACKAGE_REPLACED
-                ) {
-                    // 仅清理课程/考试的当日收起状态；低电费 24h 分桶冷却独立持久化不受午夜重置影响
-                    LiveActivityController.clearDismissed(appCtx)
-                }
-                LiveActivityController.sync(appCtx, WidgetStore.load(appCtx))
-            }
-
-            LiveActivityController.ACTION_DISMISS -> {
-                val isPreview = intent.getBooleanExtra(LiveActivityController.EXTRA_IS_PREVIEW, false)
-                val eventKey = intent.getStringExtra(LiveActivityController.EXTRA_EVENT_KEY).orEmpty()
-                if (isPreview) {
-                    LiveActivityController.clearPreviewState(appCtx)
-                    LiveActivityController.cancelNotification(appCtx)
-                    LiveActivityController.sync(appCtx, WidgetStore.load(appCtx))
-                } else {
-                    if (eventKey.isNotEmpty()) {
-                        LiveActivityController.markDismissed(appCtx, eventKey)
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                when (action) {
+                    LiveActivityController.ACTION_REFRESH,
+                    Intent.ACTION_BOOT_COMPLETED,
+                    Intent.ACTION_MY_PACKAGE_REPLACED,
+                    Intent.ACTION_DATE_CHANGED,
+                    Intent.ACTION_TIMEZONE_CHANGED,
+                    Intent.ACTION_TIME_CHANGED,
+                    AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
+                        if (action == Intent.ACTION_DATE_CHANGED ||
+                            action == Intent.ACTION_MY_PACKAGE_REPLACED
+                        ) {
+                            // 仅清理课程/考试的当日收起状态；低电费 24h 分桶冷却独立持久化不受午夜重置影响
+                            LiveActivityController.clearDismissed(appCtx)
+                        }
+                        LiveActivityController.sync(appCtx, WidgetStore.load(appCtx))
                     }
-                    LiveActivityController.cancelNotification(appCtx)
-                    LiveActivityController.scheduleNextTick(appCtx, WidgetStore.load(appCtx))
-                }
-            }
 
-            LiveActivityController.ACTION_PREVIEW_END -> {
-                LiveActivityController.clearPreviewState(appCtx)
-                LiveActivityController.cancelNotification(appCtx)
-                LiveActivityController.sync(appCtx, WidgetStore.load(appCtx))
+                    LiveActivityController.ACTION_DISMISS -> {
+                        val isPreview = intent.getBooleanExtra(LiveActivityController.EXTRA_IS_PREVIEW, false)
+                        val eventKey = intent.getStringExtra(LiveActivityController.EXTRA_EVENT_KEY).orEmpty()
+                        if (isPreview) {
+                            LiveActivityController.clearPreviewState(appCtx)
+                            LiveActivityController.cancelNotification(appCtx)
+                            LiveActivityController.sync(appCtx, WidgetStore.load(appCtx))
+                        } else {
+                            if (eventKey.isNotEmpty()) {
+                                LiveActivityController.markDismissed(appCtx, eventKey)
+                            }
+                            LiveActivityController.cancelNotification(appCtx)
+                            LiveActivityController.scheduleNextTick(appCtx, WidgetStore.load(appCtx))
+                        }
+                    }
+
+                    LiveActivityController.ACTION_PREVIEW_END -> {
+                        LiveActivityController.clearPreviewState(appCtx)
+                        LiveActivityController.cancelNotification(appCtx)
+                        LiveActivityController.sync(appCtx, WidgetStore.load(appCtx))
+                    }
+                }
+            } finally {
+                pending.finish()
             }
         }
     }
@@ -878,6 +889,10 @@ object LiveActivityController {
             .setStyle(NotificationCompat.BigTextStyle().bigText(state.bigText))
             .addAction(0, "收起本次", dismissPi)
 
+        if (isPreview) {
+            builder.setTimeoutAfter(PREVIEW_DURATION_MS)
+        }
+
         if (skinAvatar != null) {
             builder.setLargeIcon(skinAvatar)
         }
@@ -930,13 +945,32 @@ object LiveActivityController {
                 val preMin = (c.startMinutes - lead).coerceAtLeast(0)
                 val startMs = minuteOfDayToEpochMs(nowCal, c.startMinutes, extraSeconds = 2)
                 addFutureCandidate(candidates, minuteOfDayToEpochMs(nowCal, preMin, extraSeconds = 2), nowMs)
+                // 连堂课间（间隔 <= 15 分钟）在上节下课瞬间立即衔接下节提醒，防 baseLead < gap 漏触发
+                if (prev != null && prev.endMinutes > 0 &&
+                    (c.startMinutes - prev.endMinutes) in 0..CONTINUOUS_CLASS_GAP_MINUTES
+                ) {
+                    addFutureCandidate(
+                        candidates,
+                        minuteOfDayToEpochMs(nowCal, prev.endMinutes, extraSeconds = 2),
+                        nowMs,
+                    )
+                }
                 // 到点开课触发自动收起胶囊
                 addFutureCandidate(candidates, startMs, nowMs)
-                // CLASS_UPCOMING 自适应高频滴答：剩余 <= 10 分钟每 1 分钟，否则每 2 分钟
+                // 仅在胶囊文案需要随分钟变化时调度高频滴答；静态教室/时间模式仅调度阈值边界，大幅省电
                 val upcomingKey = "class_pre|$todayIso|${c.name}|${c.startMinutes}"
                 val remain = c.startMinutes - nowMin
                 if (remain in 1..lead && dismissedKey != upcomingKey) {
-                    addAdaptiveTick(candidates, nowCal, nowMs, nowMin, remain, startMs)
+                    val chipMode = payload.prefs.liveChipDisplayMode
+                    if (chipMode == WidgetPrefs.LIVE_CHIP_ROOM_TIME) {
+                        // 教室/时间模式胶囊静态，无需每 1-2 分钟唤醒
+                    } else if (chipMode != WidgetPrefs.LIVE_CHIP_COUNTDOWN && remain > 10) {
+                        // 智能模式 >10 分钟显示教室，仅需在剩余 10 分钟临界点唤醒切换倒计时
+                        val switchMs = minuteOfDayToEpochMs(nowCal, (c.startMinutes - 10).coerceAtLeast(0), extraSeconds = 2)
+                        if (switchMs < startMs) addFutureCandidate(candidates, switchMs, nowMs)
+                    } else {
+                        addAdaptiveTick(candidates, nowCal, nowMs, nowMin, remain, startMs)
+                    }
                 }
             }
         }

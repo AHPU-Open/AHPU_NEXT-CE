@@ -26,15 +26,16 @@
    - 新增皮肤字段必须全部可空并提供平滑降级，保证历史 `.ahputheme` 皮肤包永不失效。
 4. **弹层控制器必须托管在 `PrismDisposableScope`**
    - 禁止在 `showModalBottomSheet(...).whenComplete(() => ctrl.dispose())` 中手动销毁 `TextEditingController`，统一使用 `PrismDisposableScope` 避免退出动画期红屏。
-5. **Android 桌面小组件与实况通知红线**
-   - 桌面小组件加载皮肤图必须经 `WidgetStore` 限幅压缩（壁纸 ≤ 480px、贴纸 ≤ 120px），防超 Android Binder 1 MB 上限；
-   - 课表实况通知（Android 16 Live Updates）仅允许联动强调色与 `setLargeIcon` 圆形头像，**严禁**破坏 `setSmallIcon` 单色矢量或使用自定义 `RemoteViews`。
+5. **Android / iOS 桌面小组件与实况/灵动岛红线**
+   - Android 桌面小组件加载皮肤图必须经 `WidgetStore` 限幅压缩（`RGB_565` 壁纸 ≤ 440px / 面积 ≤ 400×320、贴纸 ≤ 120px），防超 Android Binder 1 MB 上限；
+   - Android 课表实况通知（Android 16 Live Updates）仅允许联动强调色与 `setLargeIcon` 圆形头像，**严禁**破坏 `setSmallIcon` 单色矢量或使用自定义 `RemoteViews`；
+   - iOS WidgetKit 皮肤图必须经主 App 后台 `CGImageSource` 预缩（壁纸 ≤ 480px、贴纸 ≤ 120px），严守 30 MB 扩展内存上限，且 `ios/**/*.entitlements` **严禁**添加 `keychain-access-groups`（防侧载 `-34018`）。
 
 ---
 
 ## 3. 净室、安全与模块化 CI 红线
 
-1. **禁止明文校内域名与内网 IP**：不得在 `lib/`、`test/`、`android/`、`README.md`、`PRIVACY.md` 写入明文校内域名或校内网段 IP，统一走 `lib/core/config/campus_config.dart`；
+1. **禁止明文校内域名与内网 IP**：不得在 `lib/`、`test/`、`android/`、`ios/`、`README.md`、`PRIVACY.md` 写入明文校内域名或校内网段 IP，统一走 `lib/core/config/campus_config.dart`；
 2. **禁止跨 feature 直接互引**：`lib/features/<A>/` 仅可依赖 `lib/core/` 与自身目录，跨模块组装收口在 `lib/app/`；
 3. **禁止裸用 `print` / `debugPrint`**：`lib/` 下（`lib/core/logging/` 除外）统一使用 `AppLog`；
 4. **禁止提交真实隐私与第三方版权 IP 素材**：测试占位学号统一使用 `202512340001`；第三方动漫/IP 皮肤包仅限用户本地制作导入，**绝不提交到开源仓库**。
@@ -45,6 +46,10 @@
 
 ```bash
 python3 tools/check_theme_guards.py
+python3 tools/extract_changelog.py --self-test
+python3 tools/inject_ios_ats.py --self-test
+python3 tools/generate_altstore_source.py --self-test
+python3 tools/verify_ios_widget_contract.py --self-test
 flutter analyze
 flutter test
 ```

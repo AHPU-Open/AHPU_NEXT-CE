@@ -455,13 +455,25 @@ object WidgetStore {
         return h * 60 + m
     }
 
-    /** 安全解码并等比压缩桌面小组件皮肤壁纸（最长边 ≤ 480px，防触发 Binder 1MB 限制）。 */
+    /** 安全解码并等比压缩桌面小组件皮肤壁纸（RGB_565 + 总像素面积 ≤ 400×320，将 Binder 体积压半至 ≤ 256 KB，防触发 1 MB 限制）。 */
     fun loadWidgetBackgroundBitmap(context: Context, payload: WidgetPayload): Bitmap? =
-        decodeBoundedBitmap(context, payload.skin.backgroundPath, maxDim = 480)
+        decodeBoundedBitmap(
+            context,
+            payload.skin.backgroundPath,
+            maxDim = 440,
+            maxPixels = 400 * 320,
+            opaqueRgb565 = true,
+        )
 
-    /** 安全解码桌面小组件右下角角色小贴纸（最长边 ≤ 120px）。 */
+    /** 安全解码桌面小组件右下角角色小贴纸（最长边 ≤ 120px，保留透明通道）。 */
     fun loadWidgetStickerBitmap(context: Context, payload: WidgetPayload): Bitmap? =
-        decodeBoundedBitmap(context, payload.skin.stickerPath, maxDim = 120)
+        decodeBoundedBitmap(
+            context,
+            payload.skin.stickerPath,
+            maxDim = 120,
+            maxPixels = 120 * 120,
+            opaqueRgb565 = false,
+        )
 
     /** 安全解码并裁切 96×96 圆形角色头像，供 Android 16 实况通知展开卡 `setLargeIcon` 使用。 */
     fun loadLiveAvatarCircularBitmap(context: Context, payload: WidgetPayload): Bitmap? {
@@ -489,7 +501,13 @@ object WidgetStore {
         }
     }
 
-    private fun decodeBoundedBitmap(context: Context, rawPath: String, maxDim: Int): Bitmap? {
+    private fun decodeBoundedBitmap(
+        context: Context,
+        rawPath: String,
+        maxDim: Int,
+        maxPixels: Int = maxDim * maxDim,
+        opaqueRgb565: Boolean = false,
+    ): Bitmap? {
         if (rawPath.isBlank()) return null
         return runCatching {
             val file = File(rawPath).canonicalFile
@@ -512,20 +530,35 @@ object WidgetStore {
             }
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredConfig = if (opaqueRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
             }
             val decoded = BitmapFactory.decodeFile(file.path, opts) ?: return null
             val maxCur = maxOf(decoded.width, decoded.height)
-            if (maxCur <= maxDim) {
+            val curPixels = decoded.width.toLong() * decoded.height.toLong()
+            val dimScale = if (maxCur > maxDim) maxDim.toFloat() / maxCur.toFloat() else 1.0f
+            val areaScale = if (curPixels > maxPixels.toLong()) {
+                kotlin.math.sqrt(maxPixels.toDouble() / curPixels.toDouble()).toFloat()
+            } else {
+                1.0f
+            }
+            val scale = minOf(dimScale, areaScale)
+            val sized = if (scale >= 0.999f) {
                 decoded
             } else {
-                val scale = maxDim.toFloat() / maxCur.toFloat()
                 val tw = (decoded.width * scale).toInt().coerceAtLeast(1)
                 val th = (decoded.height * scale).toInt().coerceAtLeast(1)
                 val scaled = Bitmap.createScaledBitmap(decoded, tw, th, true)
                 if (scaled !== decoded) decoded.recycle()
                 scaled
             }
+            if (opaqueRgb565 && sized.config != Bitmap.Config.RGB_565) {
+                val rgb = sized.copy(Bitmap.Config.RGB_565, false)
+                if (rgb != null) {
+                    if (rgb !== sized) sized.recycle()
+                    return@runCatching rgb
+                }
+            }
+            sized
         }.getOrNull()
     }
 

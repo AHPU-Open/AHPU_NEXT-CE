@@ -28,18 +28,18 @@ class HtmlTableData {
   }
 }
 
-/// 清理 HTML 标签、实体并折叠多余空白。
+/// 清理 HTML 标签、实体并折叠多余空白（`&amp;` 置于末位防双重反转义）。
 String stripHtmlText(String raw) {
   if (raw.isEmpty) return '';
   return raw
       .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), ' ')
       .replaceAll(RegExp(r'<[^>]+>'), '')
       .replaceAll('&nbsp;', ' ')
-      .replaceAll('&amp;', '&')
       .replaceAll('&lt;', '<')
       .replaceAll('&gt;', '>')
       .replaceAll('&quot;', '"')
       .replaceAll('&#39;', "'")
+      .replaceAll('&amp;', '&')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 }

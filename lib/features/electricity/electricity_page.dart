@@ -157,12 +157,15 @@ class _ElectricityPageState extends State<ElectricityPage> {
       appBar: AppBar(
         title: const Text('宿舍电费'),
         actions: <Widget>[
-          IconButton(
-            tooltip: '刷新余额',
-            onPressed: widget.controller.loading
-                ? null
-                : widget.controller.refresh,
-            icon: const Icon(Icons.refresh_rounded),
+          ListenableBuilder(
+            listenable: widget.controller,
+            builder: (BuildContext context, _) => IconButton(
+              tooltip: '刷新余额',
+              onPressed: widget.controller.loading
+                  ? null
+                  : widget.controller.refresh,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           ),
         ],
       ),

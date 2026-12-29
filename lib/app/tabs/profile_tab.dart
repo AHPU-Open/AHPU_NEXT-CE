@@ -63,6 +63,7 @@ class ProfileTab extends StatelessWidget {
               child: PrismPageHeader(
                 title: '我的',
                 subtitle: '统一身份认证、外观定制与课表偏好',
+                skinPage: PrismSkinPage.profile,
               ),
             ),
             SliverPadding(

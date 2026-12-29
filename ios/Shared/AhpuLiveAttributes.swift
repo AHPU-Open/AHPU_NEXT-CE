@@ -1,6 +1,7 @@
 import Foundation
 
 #if canImport(UIKit)
+import ImageIO
 import UIKit
 #endif
 
@@ -25,11 +26,44 @@ enum AhpuSharedStore {
   static let skinStickerFilename = "ahpu_skin_sticker.png"
   static let skinAvatarFilename = "ahpu_skin_avatar.png"
 
+  private static func hostAppBundle() -> Bundle? {
+    if Bundle.main.bundleURL.pathExtension.lowercased() == "appex" {
+      let hostAppUrl = Bundle.main.bundleURL
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+      return Bundle(url: hostAppUrl)
+    }
+    return Bundle.main
+  }
+
+  /// 当前风味（官方版 / 社区版 CE）对应的 URL Scheme（优先读 Info.plist `CFBundleURLTypes`）。
+  static var urlScheme: String {
+    if let urlTypes = hostAppBundle()?.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] {
+      for item in urlTypes {
+        if let schemes = item["CFBundleURLSchemes"] as? [String],
+           let first = schemes.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !first.isEmpty {
+          return first
+        }
+      }
+    }
+    return "ahpunext"
+  }
+
+  /// 当前风味展示名（如 `AHPU Next` 或 `AHPU Next CE`）。
+  static var appDisplayName: String {
+    if let name = hostAppBundle()?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmed.isEmpty { return trimmed }
+    }
+    return "AHPU Next"
+  }
+
   /// 收集全部候选 App Group ID：
   /// 1. 当前 Bundle（主 App 或扩展自身）的 `ALTAppGroups`；
   /// 2. 若运行在 `.appex` 扩展内，同步读取宿主 `Runner.app` 的 `ALTAppGroups`
   ///    （SideStore / AltStore / SideInstaller 重签时可能仅改写主 App 的 Info.plist）；
-  /// 3. 默认 `group.com.goesblank.ahpu-next`。
+  /// 3. 仅当未声明任何 `ALTAppGroups` 时回落默认 `group.com.goesblank.ahpu-next`（防 CE 污染本体容器）。
   static func candidateAppGroupIds() -> [String] {
     var candidates: [String] = []
     func appendGroups(from bundle: Bundle?) {
@@ -48,13 +82,10 @@ enum AhpuSharedStore {
 
     // 扩展位于 Runner.app/PlugIns/AhpuWidgetExtension.appex，回溯两级读取宿主 App Info.plist
     if Bundle.main.bundleURL.pathExtension.lowercased() == "appex" {
-      let hostAppUrl = Bundle.main.bundleURL
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-      appendGroups(from: Bundle(url: hostAppUrl))
+      appendGroups(from: hostAppBundle())
     }
 
-    if !candidates.contains(defaultGroupId) {
+    if candidates.isEmpty {
       candidates.append(defaultGroupId)
     }
     return candidates
@@ -92,12 +123,10 @@ enum AhpuSharedStore {
       let file = dir.appendingPathComponent(payloadFilename)
       try? json.data(using: .utf8)?.write(to: file, options: .atomic)
     }
-    // 2) 同步写入全部候选 App Group suite 与本进程标准存储，兼容云端模拟器与侧载环境
-    for gid in candidateAppGroupIds() {
-      if let suite = UserDefaults(suiteName: gid) {
-        suite.set(json, forKey: payloadKey)
-        suite.synchronize()
-      }
+    // 2) 仅写入当前有效 App Group suite（或首选候选）与本进程标准存储，避免 CE 跨风味污染与 cfprefsd 报错
+    if let targetGid = activeAppGroupId() ?? candidateAppGroupIds().first,
+       let suite = UserDefaults(suiteName: targetGid) {
+      suite.set(json, forKey: payloadKey)
     }
     UserDefaults.standard.set(json, forKey: payloadKey)
     #if canImport(UIKit)
@@ -165,6 +194,8 @@ enum AhpuSharedStore {
     return UIImage(contentsOfFile: file.path)
   }
 
+  private static var cachedAssetSignatures: [String: String] = [:]
+
   private static func syncSkinVisualAssets(fromPayloadJson json: String) {
     guard let dir = containerURL(),
           let data = json.data(using: .utf8),
@@ -174,34 +205,58 @@ enum AhpuSharedStore {
     let skin = (root["skin"] as? [String: Any]) ?? [:]
     let bgPath = (skin["backgroundPath"] as? String) ?? ""
     let stickerPath = (skin["stickerPath"] as? String) ?? ""
-    let avatarPath = (skin["liveAvatarPath"] as? String) ?? ""
 
     writeScaledAsset(sourcePath: bgPath, dest: dir.appendingPathComponent(skinBgFilename), maxSide: 480, asJpeg: true)
     writeScaledAsset(sourcePath: stickerPath, dest: dir.appendingPathComponent(skinStickerFilename), maxSide: 120, asJpeg: false)
-    writeScaledAsset(sourcePath: avatarPath, dest: dir.appendingPathComponent(skinAvatarFilename), maxSide: 96, asJpeg: false)
   }
 
   private static func writeScaledAsset(sourcePath: String, dest: URL, maxSide: CGFloat, asJpeg: Bool) {
     let fm = FileManager.default
     let trimmed = sourcePath.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, fm.fileExists(atPath: trimmed), let src = UIImage(contentsOfFile: trimmed) else {
+    guard !trimmed.isEmpty, fm.fileExists(atPath: trimmed) else {
+      cachedAssetSignatures.removeValue(forKey: dest.lastPathComponent)
       try? fm.removeItem(at: dest)
       return
     }
-    let w = src.size.width
-    let h = src.size.height
-    guard w > 0, h > 0 else { return }
-    let scale = min(1.0, maxSide / max(w, h))
-    let targetSize = CGSize(width: max(1, floor(w * scale)), height: max(1, floor(h * scale)))
+    // 按 (path, size, mtime) 签名跳过未变化的重复重编码，消除热同步 I/O 抖动
+    let attrs = try? fm.attributesOfItem(atPath: trimmed)
+    let fileSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+    let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+    let sig = "\(trimmed)|\(fileSize)|\(Int64(mtime))"
+    if cachedAssetSignatures[dest.lastPathComponent] == sig && fm.fileExists(atPath: dest.path) {
+      return
+    }
+
+    // 使用 ImageIO 直接解码缩略图，峰值内存从 48 MB（4K RGBA）压降至 ~1.5 MB
+    let srcUrl = URL(fileURLWithPath: trimmed)
+    guard let imgSource = CGImageSourceCreateWithURL(srcUrl as CFURL, nil) else {
+      return
+    }
+    let thumbOpts: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: Int(maxSide),
+    ]
+    guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(imgSource, 0, thumbOpts as CFDictionary) else {
+      return
+    }
+    let thumbImage = UIImage(cgImage: cgThumb)
     let format = UIGraphicsImageRendererFormat.default()
     format.scale = 1.0
     format.opaque = asJpeg
+    if #available(iOS 12.0, *) {
+      format.preferredRange = .standard
+    }
+    let targetSize = CGSize(width: max(1, CGFloat(cgThumb.width)), height: max(1, CGFloat(cgThumb.height)))
     let rendered = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
-      src.draw(in: CGRect(origin: .zero, size: targetSize))
+      thumbImage.draw(in: CGRect(origin: .zero, size: targetSize))
     }
     let outData = asJpeg ? rendered.jpegData(compressionQuality: 0.82) : rendered.pngData()
     if let outData = outData {
-      try? outData.write(to: dest, options: .atomic)
+      if (try? outData.write(to: dest, options: .atomic)) != nil {
+        cachedAssetSignatures[dest.lastPathComponent] = sig
+      }
     }
   }
   #endif

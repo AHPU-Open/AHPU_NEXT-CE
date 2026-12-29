@@ -3,13 +3,17 @@ package com.goesblank.ahpu_next
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -18,6 +22,7 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.color.ColorProvider
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -274,6 +279,59 @@ private fun resolveWidgetRuntimeState(
         )
     }
 
+    val upcomingTodayIdx = payload.upcomingDays.indexOfFirst { it.isoDate == todayIso }
+    if (upcomingTodayIdx >= 0) {
+        val todaySlot = payload.upcomingDays[upcomingTodayIdx]
+        val tomorrowSlot = payload.upcomingDays.getOrNull(upcomingTodayIdx + 1)
+        val activeCourses = todaySlot.courses.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
+        val activeExams = todaySlot.exams.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
+        val derivedTomorrow = tomorrowSlot?.courses.orEmpty()
+        val derivedTomorrowExams = tomorrowSlot?.exams.orEmpty()
+        val dayDelta = upcomingTodayIdx
+        val shiftedUpcoming = payload.upcomingExams.mapNotNull { ex ->
+            val nextLeft = ex.daysLeft - dayDelta
+            if (nextLeft < 0) null else ex.copy(daysLeft = nextLeft)
+        }
+        val inSameWeek = payload.weekDays.any { it.isoDate == todayIso }
+        val shortTitle = if (todaySlot.dateText.isNotEmpty()) {
+            "今天 ${todaySlot.dateText}"
+        } else {
+            "今天"
+        }
+        val tomorrowHeader = if (tomorrowSlot != null && tomorrowSlot.dateText.isNotEmpty()) {
+            "明天 ${tomorrowSlot.dateText}"
+        } else {
+            "明天"
+        }
+        return WidgetRuntimeState(
+            payload = payload,
+            palette = palette,
+            nowMinutes = nowMin,
+            todayDayOfWeek = todayDow,
+            isStaleCrossDay = false,
+            isStaleWeek = !inSameWeek,
+            effectiveNextDayTitle = "",
+            effectiveNextDayCourses = emptyList(),
+            todayShortTitle = shortTitle,
+            todayDualHeader = shortTitle,
+            tomorrowDualHeader = tomorrowHeader,
+            activeTodayExams = activeExams,
+            effectiveTomorrowExams = derivedTomorrowExams,
+            upcomingExams = shiftedUpcoming,
+            activeTodayCourses = activeCourses,
+            finishedTodayCount = (todaySlot.courses.size - activeCourses.size).coerceAtLeast(0),
+            effectiveTomorrow = derivedTomorrow,
+            tomorrowHasEarlyEight = derivedTomorrow.any { it.startNode == 1 },
+            effectiveWeather = baseWeather.copy(
+                enabled = false,
+                tempText = "",
+                condLabel = "",
+                tomorrowText = "",
+                tip = "",
+            ),
+        )
+    }
+
     if (isNextDay) {
         val promotedToday = payload.tomorrow
         val activeCourses = promotedToday.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
@@ -427,16 +485,37 @@ private fun WidgetSkinRootFrame(
     }
 }
 
+private val WIDGET_SYNC_REV_KEY = longPreferencesKey("ahpu_widget_sync_rev")
+
+private data class WidgetRenderBundle(
+    val bgBitmap: Bitmap?,
+    val stickerBitmap: Bitmap?,
+    val runtime: WidgetRuntimeState,
+)
+
+private fun loadWidgetRenderBundle(context: Context): WidgetRenderBundle {
+    val payload = WidgetStore.load(context)
+    val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
+    val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
+    val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
+    return WidgetRenderBundle(bgBitmap, stickerBitmap, runtime)
+}
+
+@Composable
+private fun rememberWidgetRenderBundle(): WidgetRenderBundle {
+    val ctx = LocalContext.current
+    val prefs = currentState<Preferences>()
+    val syncRev = prefs[WIDGET_SYNC_REV_KEY] ?: 0L
+    return remember(syncRev) { loadWidgetRenderBundle(ctx) }
+}
+
 /** 2×2 焦点 / 双课紧凑小组件。 */
 class TimetableWidget2x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val payload = WidgetStore.load(context)
-        val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
-        val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
-        val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
         provideContent {
-            WidgetSkinRootFrame(bgBitmap, stickerBitmap, runtime.palette) {
-                Widget2x2Content(runtime)
+            val bundle = rememberWidgetRenderBundle()
+            WidgetSkinRootFrame(bundle.bgBitmap, bundle.stickerBitmap, bundle.runtime.palette) {
+                Widget2x2Content(bundle.runtime)
             }
         }
     }
@@ -449,13 +528,10 @@ class TimetableWidget2x2Receiver : GlanceAppWidgetReceiver() {
 /** 4×2 焦点时间轴 / 今明双栏 / 极简清单小组件。 */
 class TimetableWidget4x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val payload = WidgetStore.load(context)
-        val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
-        val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
-        val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
         provideContent {
-            WidgetSkinRootFrame(bgBitmap, stickerBitmap, runtime.palette) {
-                Widget4x2Content(runtime)
+            val bundle = rememberWidgetRenderBundle()
+            WidgetSkinRootFrame(bundle.bgBitmap, bundle.stickerBitmap, bundle.runtime.palette) {
+                Widget4x2Content(bundle.runtime)
             }
         }
     }
@@ -468,13 +544,10 @@ class TimetableWidget4x2Receiver : GlanceAppWidgetReceiver() {
 /** 4×4 焦点时间轴 / 今明双栏 / 极简清单完整小组件。 */
 class TimetableWidget4x4 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val payload = WidgetStore.load(context)
-        val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
-        val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
-        val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
         provideContent {
-            WidgetSkinRootFrame(bgBitmap, stickerBitmap, runtime.palette) {
-                Widget4x4Content(runtime)
+            val bundle = rememberWidgetRenderBundle()
+            WidgetSkinRootFrame(bundle.bgBitmap, bundle.stickerBitmap, bundle.runtime.palette) {
+                Widget4x4Content(bundle.runtime)
             }
         }
     }
@@ -487,13 +560,10 @@ class TimetableWidget4x4Receiver : GlanceAppWidgetReceiver() {
 /** 4×6 Bento 日程条 / 彩色周网格本周总览小组件。 */
 class TimetableWidget4x6 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val payload = WidgetStore.load(context)
-        val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
-        val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
-        val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
         provideContent {
-            WidgetSkinRootFrame(bgBitmap, stickerBitmap, runtime.palette) {
-                Widget4x6Content(runtime)
+            val bundle = rememberWidgetRenderBundle()
+            WidgetSkinRootFrame(bundle.bgBitmap, bundle.stickerBitmap, bundle.runtime.palette) {
+                Widget4x6Content(bundle.runtime)
             }
         }
     }

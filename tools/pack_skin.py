@@ -55,26 +55,42 @@ def pack_skin(src_dir: Path, out_file: Path | None = None) -> Path:
     if not manifest_path.is_file():
         raise SystemExit(f"错误：目录 {src_dir} 缺少 manifest.json")
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"错误：manifest.json JSON 语法无效：{exc}") from exc
+    if not isinstance(manifest, dict):
+        raise SystemExit("错误：manifest.json 根节点必须为 JSON 对象")
     skin_id = str(manifest.get("id") or src_dir.name).strip()
-    if not skin_id:
-        raise SystemExit("错误：manifest.json 缺少有效 id")
+    if not skin_id or not all(c.isalnum() or c in "_-" for c in skin_id):
+        raise SystemExit(f"错误：manifest.json id 不合法（仅允许字母/数字/_/-）：{skin_id!r}")
+    if not str(manifest.get("name") or "").strip():
+        raise SystemExit("错误：manifest.json 缺少有效的 name 字段")
+    card_opacity = manifest.get("cardOpacity")
+    if card_opacity is not None and (not isinstance(card_opacity, (int, float)) or not (0.45 <= float(card_opacity) <= 1.0)):
+        raise SystemExit(f"错误：manifest.json cardOpacity 超出合理范围 [0.45, 1.0]：{card_opacity}")
 
+    resolved_root = src_dir.resolve()
     for rel in collect_referenced_paths(manifest):
         norm = rel.replace("\\", "/")
-        if norm.startswith("/") or ".." in norm.split("/"):
+        if norm.startswith("/") or ":" in norm or ".." in norm.split("/"):
             raise SystemExit(f"错误：manifest.json 中存在非法路径 {rel}")
-        target = src_dir / norm
+        target = (src_dir / norm).resolve()
+        if not target.is_relative_to(resolved_root):
+            raise SystemExit(f"错误：manifest.json 引用的路径逃逸出源目录：{rel}")
         if not target.is_file():
             raise SystemExit(f"错误：manifest.json 引用的素材不存在：{norm}")
 
     files_to_pack: list[tuple[str, Path]] = []
     total_bytes = 0
-    for root, _, filenames in os.walk(src_dir):
+    for root, dirs, filenames in os.walk(src_dir):
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d != "__MACOSX"]
         for fname in sorted(filenames):
             if fname.startswith("."):
                 continue
-            full = Path(root) / fname
+            full = (Path(root) / fname).resolve()
+            if not full.is_relative_to(resolved_root):
+                raise SystemExit(f"错误：检测到逃逸符号链接：{fname}")
             rel = full.relative_to(src_dir).as_posix()
             ext = full.suffix.lower()
             if ext not in ALLOWED_EXTS:

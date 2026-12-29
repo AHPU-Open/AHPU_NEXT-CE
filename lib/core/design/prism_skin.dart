@@ -1041,7 +1041,7 @@ abstract final class PrismSkinRegistry {
                     repeat: manifest.assets.backgroundTile
                         ? ImageRepeat.repeat
                         : ImageRepeat.noRepeat,
-                    cacheWidth: 1080,
+                    cacheWidth: manifest.assets.backgroundTile ? null : 1080,
                     filterQuality: FilterQuality.medium,
                     errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),

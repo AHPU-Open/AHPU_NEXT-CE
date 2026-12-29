@@ -189,7 +189,8 @@ class AhpuSemesterCalendar {
   String statusLabelAt(DateTime date) {
     if (isInPrepWeek(date)) return '预备周';
     if (isBeforeStart(date)) return '未开学';
-    if (isInVacation(date) || isEnded(date)) return '寒假中';
+    if (isInVacation(date)) return term == '2' ? '暑假中' : '寒假中';
+    if (isEnded(date)) return '已结束';
     return '第 ${weekOf(date)} 周';
   }
 
@@ -346,13 +347,78 @@ abstract final class AhpuCalendar {
     ],
   );
 
+  static final AhpuSemesterCalendar semester2026Spring = AhpuSemesterCalendar(
+    year: 2026,
+    term: '2',
+    title: '2026-2027学年第二学期',
+    prepWeekStart: DateTime(2027, 2, 15),
+    start: DateTime(2027, 2, 22),
+    end: DateTime(2027, 7, 11),
+    maxWeeks: 20,
+    vacationStart: DateTime(2027, 7, 10),
+    vacationWeeks: 7,
+    milestones: <AhpuCalendarMilestone>[
+      AhpuCalendarMilestone(
+        title: '开学报到',
+        detail: '2027 年 2 月 20 日报到注册，2 月 22 日正式上课。',
+        start: DateTime(2027, 2, 20),
+        end: DateTime(2027, 2, 22),
+      ),
+      const AhpuCalendarMilestone(
+        title: '法定节假日',
+        detail: '清明节（4 月 5 日）、劳动节（5 月 1 日）、端午节（6 月 9 日）按国家及学校通知放假调休。',
+      ),
+      AhpuCalendarMilestone(
+        title: '考试及实践周',
+        detail: '2027 年 6 月 28 日—7 月 9 日（第 19–20 周）。',
+        start: DateTime(2027, 6, 28),
+        end: DateTime(2027, 7, 9),
+      ),
+      AhpuCalendarMilestone(
+        title: '暑假',
+        detail: '2027 年 7 月 10 日起开始放暑假。',
+        start: DateTime(2027, 7, 10),
+        end: DateTime(2027, 8, 29),
+      ),
+    ],
+    dayMarks: const <AhpuCalendarDayMark>[
+      AhpuCalendarDayMark(year: 2027, month: 2, day: 20, label: '报到/元宵'),
+      AhpuCalendarDayMark(year: 2027, month: 2, day: 22, label: '开学'),
+      AhpuCalendarDayMark(
+        year: 2027,
+        month: 4,
+        day: 5,
+        label: '清明节',
+        isStatutoryHoliday: true,
+      ),
+      AhpuCalendarDayMark(
+        year: 2027,
+        month: 5,
+        day: 1,
+        label: '劳动节',
+        isStatutoryHoliday: true,
+      ),
+      AhpuCalendarDayMark(
+        year: 2027,
+        month: 6,
+        day: 9,
+        label: '端午节',
+        isStatutoryHoliday: true,
+      ),
+      AhpuCalendarDayMark(year: 2027, month: 6, day: 28, label: '考试周'),
+      AhpuCalendarDayMark(year: 2027, month: 7, day: 10, label: '暑假始'),
+    ],
+  );
+
   static final List<AhpuSemesterCalendar> semesters =
       List<AhpuSemesterCalendar>.unmodifiable(<AhpuSemesterCalendar>[
         semester2026Fall,
+        semester2026Spring,
       ]);
 
   static const Map<String, String> builtinTermStartDates = <String, String>{
     '2026-2027-1': '2026-08-31',
+    '2026-2027-2': '2027-02-22',
   };
 
   static AhpuSemesterCalendar semesterForDate(DateTime date) {
@@ -362,7 +428,62 @@ abstract final class AhpuCalendar {
         return s;
       }
     }
+    if (day.isAfter(semesters.last.calendarEnd)) {
+      return semesters.last;
+    }
     return semesters.first;
+  }
+
+  /// 按 `termCode`（如 `2026-2027-2`）优先匹配内置校历；若为未来/历史学期且提供 [customStartDate]，
+  /// 自动派生标准 20 周学期校历，彻底避免换学期后课表与小组件因越界而清空。
+  static AhpuSemesterCalendar semesterForTermCode(
+    String? termCode, {
+    DateTime? fallbackDate,
+    DateTime? customStartDate,
+  }) {
+    final String code = (termCode ?? '').trim();
+    if (code.isNotEmpty) {
+      for (final AhpuSemesterCalendar s in semesters) {
+        if (s.termCode == code) return s;
+      }
+      final RegExpMatch? m = RegExp(r'^(\d{4})-(\d{4})-(\d+)$').firstMatch(code);
+      if (m != null) {
+        final int year = int.parse(m.group(1)!);
+        final String term = m.group(3)!;
+        final DateTime derivedStart =
+            customStartDate ?? _estimateMondayStart(year: year, term: term);
+        final DateTime monday = derivedStart.subtract(
+          Duration(days: derivedStart.weekday - DateTime.monday),
+        );
+        final DateTime end = monday.add(const Duration(days: 20 * 7 - 1));
+        return AhpuSemesterCalendar(
+          year: year,
+          term: term,
+          title: '$year-${year + 1}学年第${term == '1' ? '一' : '二'}学期',
+          prepWeekStart: monday.subtract(const Duration(days: 7)),
+          start: monday,
+          end: end,
+          maxWeeks: 20,
+          vacationStart: end.subtract(const Duration(days: 1)),
+          vacationWeeks: term == '2' ? 7 : 4,
+          milestones: const <AhpuCalendarMilestone>[],
+          dayMarks: const <AhpuCalendarDayMark>[],
+        );
+      }
+    }
+    return semesterForDate(fallbackDate ?? DateTime.now());
+  }
+
+  static DateTime _estimateMondayStart({
+    required int year,
+    required String term,
+  }) {
+    // 第一学期通常 9 月第一个周一开学；第二学期通常次年 2 月底/3 月初第一个周一开学
+    final DateTime anchor = term == '2'
+        ? DateTime(year + 1, 2, 22)
+        : DateTime(year, 9, 1);
+    final int offset = (DateTime.monday - anchor.weekday + 7) % 7;
+    return anchor.add(Duration(days: offset));
   }
 
   /// 按当前系统时钟解析 12 节作息表所处的实时阶段（上课中 / 预备铃 / 课间 / 午休 / 已结束）。

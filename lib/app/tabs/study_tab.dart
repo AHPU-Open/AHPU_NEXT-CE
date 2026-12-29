@@ -108,6 +108,7 @@ class _StudyTabState extends State<StudyTab> {
                     return PrismPageHeader(
                       title: '学习',
                       subtitle: '学期进度、绩点学业与第二课堂',
+                      skinPage: PrismSkinPage.study,
                       actions: <Widget>[
                         PrismFloatingIconButton(
                           icon: Icons.refresh_rounded,

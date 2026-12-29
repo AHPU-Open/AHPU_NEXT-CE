@@ -49,6 +49,22 @@ class ElectricityController extends ChangeNotifier {
   bool get needsAuth => _needsAuth;
   String? get error => _error;
 
+  /// 清空当前绑定用户的宿舍电费绑定与历史记录（账号解绑/切换时调用）。
+  Future<void> clearUserData() async {
+    _room = null;
+    _history = <ElecRecord>[];
+    _cardAccount = '';
+    _reqSeq++;
+    _needsAuth = false;
+    _error = null;
+    notifyListeners();
+    await Future.wait<void>(<Future<void>>[
+      _cache.remove('electricity', 'room'),
+      _cache.remove('electricity', 'history'),
+      _cache.remove('electricity', 'account'),
+    ]);
+  }
+
   /// 启动期从热缓存同步恢复房间与电费历史记录。
   void hydrateSync() {
     final Object? rawRoom = _cache.getSync<Object>('electricity', 'room');
@@ -367,10 +383,12 @@ class ElectricityController extends ChangeNotifier {
     }
 
     final RegExpMatch? primary = RegExp(
-      r'(?:剩余)?(?:电量|电费|金额|余额)\s*[:：]?\s*(-?\d+(?:\.\d+)?)',
+      r'(?:剩余)?(?:电量|电费|金额|余额)\s*(?:为|是|:|：)?\s*(-?\d+(?:\.\d+)?)',
     ).firstMatch(errmsg);
+    final RegExpMatch? unitMatched =
+        primary ?? RegExp(r'(-?\d+(?:\.\d+)?)\s*(?:元|度)').firstMatch(errmsg);
     final RegExpMatch? fallback =
-        primary ?? RegExp(r'(-?\d+(?:\.\d+)?)').firstMatch(errmsg);
+        unitMatched ?? RegExp(r'(-?\d+(?:\.\d+)?)').firstMatch(errmsg);
     final double? parsed = double.tryParse(fallback?.group(1) ?? '');
     if (parsed == null) {
       throw const CampusServiceError(

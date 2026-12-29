@@ -183,7 +183,7 @@ class WebVpnContract extends ServiceContract<void> {
     final Response<dynamic> landed = await pool.sendCampus(
       RequestOptions(path: casLandingUri.toString(), method: 'GET'),
     );
-    if (!isEnclientUri(landed.realUri) && (landed.statusCode ?? 0) < 400) {
+    if (!isLandingFailed(landed)) {
       return;
     }
 

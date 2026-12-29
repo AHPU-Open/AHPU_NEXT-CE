@@ -76,7 +76,12 @@ def inject_ats(plist_path: pathlib.Path, hosts: list[str]) -> tuple[int, int]:
     ip_count = 0
     for host in hosts:
         if is_ip_address(host):
-            # Apple ATS 规范：原始 IPv4/IPv6 由 NSAllowsLocalNetworking 放行，不写入 NSExceptionDomains
+            addr = ipaddress.ip_address(host)
+            if not (addr.is_private or addr.is_link_local or addr.is_loopback):
+                raise RuntimeError(
+                    f"Non-private raw IP {host} cannot be exempted by NSAllowsLocalNetworking under Apple ATS"
+                )
+            # Apple ATS 规范：私网 IPv4/IPv6 由 NSAllowsLocalNetworking 放行，不写入 NSExceptionDomains
             ip_count += 1
             continue
         exception_domains[host] = {

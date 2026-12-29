@@ -29,6 +29,7 @@ class HotCache {
   final Map<String, int> _partitionWriteGen = <String, int>{};
   final Map<String, int> _partitionClearGen = <String, int>{};
   final Map<String, Future<void>> _writeChains = <String, Future<void>>{};
+  final Map<String, Timer> _debounceTimers = <String, Timer>{};
   Directory? _cachedRoot;
 
   /// 测试专用内存模式实例，不接触真实磁盘。
@@ -131,6 +132,7 @@ class HotCache {
   /// 写入键值对：立即生效于内存并异步串行落盘。
   Future<void> put(String partition, String key, Object? value) async {
     await loadPartition(partition);
+    _debounceTimers.remove(partition)?.cancel();
     if (value != null) {
       // 提前校验可序列化性，避免污染内存镜像导致该分区后续所有落盘失败
       jsonEncode(value);
@@ -146,12 +148,55 @@ class HotCache {
     await _persistPartition(partition);
   }
 
+  /// 高频交互防抖写入（如透明度/遮罩滑块拖动）：立即更新内存，按分区合并落盘。
+  void putDebounced(
+    String partition,
+    String key,
+    Object? value, {
+    Duration delay = const Duration(milliseconds: 250),
+  }) {
+    _partitionWriteGen[partition] = (_partitionWriteGen[partition] ?? 0) + 1;
+    final Map<String, dynamic> bucket =
+        _partitions.putIfAbsent(partition, () => <String, dynamic>{});
+    if (value == null) {
+      bucket.remove(key);
+    } else {
+      bucket[key] = value;
+    }
+    _debounceTimers.remove(partition)?.cancel();
+    _debounceTimers[partition] = Timer(delay, () {
+      _debounceTimers.remove(partition);
+      unawaited(_persistPartition(partition));
+    });
+  }
+
+  /// 立即冲刷待防抖落盘的分区（用于 App 退后台或销毁前）。
+  Future<void> flush([String? partition]) async {
+    if (partition != null) {
+      final Timer? t = _debounceTimers.remove(partition);
+      if (t != null) {
+        t.cancel();
+        await _persistPartition(partition);
+      } else {
+        await (_writeChains[partition] ?? Future<void>.value());
+      }
+      return;
+    }
+    final List<String> pending = _debounceTimers.keys.toList(growable: false);
+    for (final String p in pending) {
+      _debounceTimers.remove(p)?.cancel();
+      unawaited(_persistPartition(p));
+    }
+    await Future.wait<void>(_writeChains.values);
+  }
+
   /// 删除单个键。
   Future<void> remove(String partition, String key) =>
       put(partition, key, null);
 
   /// 清空整个分区（内存 + 磁盘）。
   Future<void> clearPartition(String partition) async {
+    _debounceTimers.remove(partition)?.cancel();
     _partitionClearGen[partition] = (_partitionClearGen[partition] ?? 0) + 1;
     _partitionWriteGen[partition] = (_partitionWriteGen[partition] ?? 0) + 1;
     _partitions[partition] = <String, dynamic>{};
@@ -159,12 +204,25 @@ class HotCache {
     await _persistPartition(partition, deleteFile: true);
   }
 
-  /// 清空全部已加载分区。
+  /// 清空全部已加载与磁盘上残留的分区。
   Future<void> clearAll() async {
-    final List<String> names = <String>{
+    final Set<String> names = <String>{
       ...defaultPartitions,
       ..._partitions.keys,
-    }.toList(growable: false);
+    };
+    try {
+      final Directory? root = await _resolveRootDir();
+      if (root != null && await root.exists()) {
+        await for (final FileSystemEntity ent in root.list()) {
+          if (ent is File && ent.path.endsWith('.json')) {
+            final String base = ent.uri.pathSegments.last;
+            if (base.length > 5) {
+              names.add(base.substring(0, base.length - 5));
+            }
+          }
+        }
+      }
+    } catch (_) {}
     await Future.wait<void>(names.map<Future<void>>(clearPartition));
   }
 

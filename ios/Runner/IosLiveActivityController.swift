@@ -13,10 +13,12 @@ import ActivityKit
 /// - 零后台服务器依赖：前台刷新/同步课表时自动启动或更新实时活动，并借助 SwiftUI 原生
 ///   `Text(targetDate, style: .timer)` 在灵动岛与锁屏实时走秒，到达开课/开考时刻自动过期；
 /// - 支持 30 秒真机预览（模拟三态或本人真实下节课）。
+@MainActor
 final class IosLiveActivityController {
   static let shared = IosLiveActivityController()
 
   private var previewEndTask: Task<Void, Never>?
+  private var syncTask: Task<Void, Never>?
   private var activeTitleCache: String = ""
   private var activeKindCache: String = ""
   private var activeChipCache: String = ""
@@ -62,10 +64,10 @@ final class IosLiveActivityController {
       let dismissed = !AhpuSharedStore.getDismissedEventKey().isEmpty
 
       var hasActiveActivity = false
-      var currentTitle = self.activeTitleCache
-      var currentKind = self.activeKindCache
-      var currentChip = self.activeChipCache
-      var isPreview = self.previewActiveCache
+      var currentTitle = ""
+      var currentKind = ""
+      var currentChip = ""
+      var isPreview = false
 
       #if canImport(ActivityKit)
       if #available(iOS 16.2, *) {
@@ -78,6 +80,10 @@ final class IosLiveActivityController {
         }
       }
       #endif
+      self.activeTitleCache = currentTitle
+      self.activeKindCache = currentKind
+      self.activeChipCache = currentChip
+      self.previewActiveCache = isPreview && hasActiveActivity
 
       let statusStr: String
       if isPreview && hasActiveActivity {
@@ -120,32 +126,50 @@ final class IosLiveActivityController {
     #if canImport(ActivityKit)
     guard #available(iOS 16.2, *) else { return }
     guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-    guard let payload = AhpuWidgetPayload.parse(payloadJson ?? AhpuSharedStore.loadPayload()) else {
-      return
-    }
-    guard payload.prefs.liveUpdatesEnabled else {
-      Task { await endAllNonPreviewActivities() }
-      return
-    }
-
-    if let candidate = evaluateCandidate(payload: payload, now: Date()) {
-      if AhpuSharedStore.getDismissedEventKey() == candidate.eventKey {
-        Task { await endAllNonPreviewActivities() }
-        return
-      }
-      Task { await upsertActivity(eventKey: candidate.eventKey, state: candidate.state, isPreview: false) }
-    } else {
-      Task { await endAllNonPreviewActivities() }
+    let prevTask = syncTask
+    syncTask = Task { @MainActor in
+      await prevTask?.value
+      await performSyncFromPayload(payloadJson)
     }
     #endif
   }
 
+  #if canImport(ActivityKit)
+  @available(iOS 16.2, *)
+  private func performSyncFromPayload(_ payloadJson: String?) async {
+    guard let payload = AhpuWidgetPayload.parse(payloadJson ?? AhpuSharedStore.loadPayload()) else {
+      return
+    }
+    guard payload.prefs.liveUpdatesEnabled else {
+      await endAllNonPreviewActivities()
+      return
+    }
+    if let candidate = evaluateCandidate(payload: payload, now: Date()) {
+      if AhpuSharedStore.getDismissedEventKey() == candidate.eventKey {
+        await endAllNonPreviewActivities()
+        return
+      }
+      await upsertActivity(eventKey: candidate.eventKey, state: candidate.state, isPreview: false)
+    } else {
+      await endAllNonPreviewActivities()
+    }
+  }
+  #endif
+
   func restoreAndSync(completion: @escaping ([String: Any]) -> Void) {
     AhpuSharedStore.setDismissedEventKey("")
-    syncFromPayload(AhpuSharedStore.loadPayload())
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-      self.getStatus(completion: completion)
+    #if canImport(ActivityKit)
+    if #available(iOS 16.2, *), ActivityAuthorizationInfo().areActivitiesEnabled {
+      let prevTask = syncTask
+      syncTask = Task { @MainActor in
+        await prevTask?.value
+        await performSyncFromPayload(AhpuSharedStore.loadPayload())
+        self.getStatus(completion: completion)
+      }
+      return
     }
+    #endif
+    self.getStatus(completion: completion)
   }
 
   // MARK: - 30s Real-Device Live Preview
@@ -485,16 +509,38 @@ final class IosLiveActivityController {
     let nowMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
     let lead = max(5, min(90, payload.prefs.liveUpdatesLeadMinutes))
 
-    if let today = payload.day(for: now),
-       let nextC = today.courses.first(where: { $0.startMin > nowMin }) {
-      let triggerMin = max(0, nextC.startMin - lead)
-      let fireDate = cal.startOfDay(for: now).addingTimeInterval(TimeInterval(triggerMin * 60))
-      let hhmm = String(format: "%02d:%02d", triggerMin / 60, triggerMin % 60)
-      return (Int64(fireDate.timeIntervalSince1970 * 1000.0), "今日 \(hhmm) · \(nextC.name)")
+    if let today = payload.day(for: now) {
+      var candidates: [(triggerMin: Int, label: String)] = []
+      if payload.prefs.liveUpdatesShowExam {
+        for ex in today.exams where ex.startMin > nowMin {
+          let triggerMin = max(0, ex.startMin - 60)
+          if triggerMin > nowMin {
+            let hhmm = String(format: "%02d:%02d", triggerMin / 60, triggerMin % 60)
+            candidates.append((triggerMin, "今日 \(hhmm) · 考前 \(ex.courseName)"))
+          }
+        }
+      }
+      for c in today.courses where c.startMin > nowMin {
+        let triggerMin = max(0, c.startMin - lead)
+        if triggerMin > nowMin {
+          let hhmm = String(format: "%02d:%02d", triggerMin / 60, triggerMin % 60)
+          candidates.append((triggerMin, "今日 \(hhmm) · \(c.name)"))
+        }
+      }
+      if let earliest = candidates.min(by: { $0.triggerMin < $1.triggerMin }) {
+        let fireDate = cal.startOfDay(for: now).addingTimeInterval(TimeInterval(earliest.triggerMin * 60))
+        return (Int64(fireDate.timeIntervalSince1970 * 1000.0), earliest.label)
+      }
     }
-    if let nextDay = payload.nextDayWithSchedule(after: now), let first = nextDay.courses.first {
-      let hhmm = String(format: "%02d:%02d", first.startMin / 60, first.startMin % 60)
-      return (0, "\(nextDay.label) \(hhmm) · \(first.name)")
+    if let nextDay = payload.nextDayWithSchedule(after: now) {
+      if let first = nextDay.courses.first {
+        let hhmm = String(format: "%02d:%02d", first.startMin / 60, first.startMin % 60)
+        return (0, "\(nextDay.label) \(hhmm) · \(first.name)")
+      }
+      if let firstEx = nextDay.exams.first {
+        let hhmm = String(format: "%02d:%02d", firstEx.startMin / 60, firstEx.startMin % 60)
+        return (0, "\(nextDay.label) \(hhmm) · 考前 \(firstEx.courseName)")
+      }
     }
     return nil
   }

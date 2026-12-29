@@ -12,7 +12,7 @@ import ActivityKit
 struct AhpuLiveActivityWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: AhpuLiveAttributes.self) { context in
-      lockScreenView(state: context.state)
+      lockScreenView(state: context.state, isStale: context.isStale)
         .widgetURL(deepLink(for: context.state.kind))
     } dynamicIsland: { context in
       DynamicIsland {
@@ -21,14 +21,14 @@ struct AhpuLiveActivityWidget: Widget {
             Image(systemName: symbolName(for: context.state.kind))
               .font(.system(size: 14, weight: .semibold))
               .foregroundColor(Color(argb: context.state.accentArgb))
-            Text(context.state.chipText)
+            Text(context.isStale ? staleLabel(for: context.state.kind) : context.state.chipText)
               .font(.system(size: 12, weight: .bold))
               .foregroundColor(Color(argb: context.state.accentArgb))
           }
           .padding(.leading, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          trailingBadge(state: context.state, compact: false)
+          trailingBadge(state: context.state, compact: false, isStale: context.isStale)
             .padding(.trailing, 4)
         }
         DynamicIslandExpandedRegion(.bottom) {
@@ -57,7 +57,7 @@ struct AhpuLiveActivityWidget: Widget {
           .font(.system(size: 12, weight: .semibold))
           .foregroundColor(Color(argb: context.state.accentArgb))
       } compactTrailing: {
-        trailingBadge(state: context.state, compact: true)
+        trailingBadge(state: context.state, compact: true, isStale: context.isStale)
       } minimal: {
         Image(systemName: symbolName(for: context.state.kind))
           .font(.system(size: 12, weight: .semibold))
@@ -69,7 +69,7 @@ struct AhpuLiveActivityWidget: Widget {
   }
 
   @ViewBuilder
-  private func lockScreenView(state: AhpuLiveAttributes.ContentState) -> some View {
+  private func lockScreenView(state: AhpuLiveAttributes.ContentState, isStale: Bool) -> some View {
     let accent = Color(argb: state.accentArgb)
     HStack(spacing: 12) {
       ZStack {
@@ -83,14 +83,14 @@ struct AhpuLiveActivityWidget: Widget {
 
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 6) {
-          Text(state.chipText)
+          Text(isStale ? staleLabel(for: state.kind) : state.chipText)
             .font(.system(size: 10, weight: .bold))
             .foregroundColor(accent)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(accent.opacity(0.14))
             .clipShape(Capsule())
-          Text("AHPU Next")
+          Text(AhpuSharedStore.appDisplayName)
             .font(.system(size: 10, weight: .medium))
             .foregroundColor(.secondary)
         }
@@ -112,7 +112,7 @@ struct AhpuLiveActivityWidget: Widget {
 
       Spacer(minLength: 4)
 
-      trailingBadge(state: state, compact: false)
+      trailingBadge(state: state, compact: false, isStale: isStale)
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 13)
@@ -121,36 +121,66 @@ struct AhpuLiveActivityWidget: Widget {
   }
 
   @ViewBuilder
-  private func trailingBadge(state: AhpuLiveAttributes.ContentState, compact: Bool) -> some View {
+  private func trailingBadge(
+    state: AhpuLiveAttributes.ContentState,
+    compact: Bool,
+    isStale: Bool
+  ) -> some View {
     let accent = Color(argb: state.accentArgb)
     if state.kind == "low_electricity" || state.targetEpochMs <= 0 {
       Text(state.badgeText)
         .font(.system(size: compact ? 11 : 13, weight: .bold))
         .foregroundColor(accent)
         .lineLimit(1)
-    } else if compact && state.chipDisplayMode == "roomTime" && !state.shortRoomTime.isEmpty {
-      Text(state.shortRoomTime)
-        .font(.system(size: 11, weight: .bold, design: .rounded))
-        .foregroundColor(accent)
-        .lineLimit(1)
-        .frame(maxWidth: 56, alignment: .trailing)
+        .minimumScaleFactor(0.75)
     } else {
       let targetDate = Date(timeIntervalSince1970: TimeInterval(state.targetEpochMs) / 1000.0)
-      let minutesAway = targetDate.timeIntervalSinceNow / 60.0
-      if compact && state.chipDisplayMode == "smart" && minutesAway > 60 && !state.shortRoomTime.isEmpty {
+      let now = Date()
+      if isStale || targetDate <= now {
+        Text(staleLabel(for: state.kind))
+          .font(.system(size: compact ? 11 : 13, weight: .bold))
+          .foregroundColor(accent)
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
+      } else if compact && state.chipDisplayMode == "roomTime" && !state.shortRoomTime.isEmpty {
         Text(state.shortRoomTime)
           .font(.system(size: 11, weight: .bold, design: .rounded))
           .foregroundColor(accent)
           .lineLimit(1)
+          .minimumScaleFactor(0.72)
           .frame(maxWidth: 56, alignment: .trailing)
       } else {
-        Text(targetDate, style: .timer)
-          .font(.system(size: compact ? 12 : 16, weight: .bold, design: .rounded))
-          .monospacedDigit()
-          .foregroundColor(accent)
-          .multilineTextAlignment(.trailing)
-          .frame(maxWidth: compact ? 52 : 76, alignment: .trailing)
+        let minutesAway = targetDate.timeIntervalSince(now) / 60.0
+        if compact && state.chipDisplayMode == "smart" && minutesAway > 10 && !state.shortRoomTime.isEmpty {
+          Text(state.shortRoomTime)
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .foregroundColor(accent)
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            .frame(maxWidth: 56, alignment: .trailing)
+        } else {
+          // 使用 timerInterval 倒计时，归零后停止在 0:00 绝不倒转正计时
+          Text(timerInterval: now...targetDate, countsDown: true)
+            .font(.system(size: compact ? 12 : 16, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .foregroundColor(accent)
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            .multilineTextAlignment(.trailing)
+            .frame(maxWidth: compact ? 52 : 76, alignment: .trailing)
+        }
       }
+    }
+  }
+
+  private func staleLabel(for kind: String) -> String {
+    switch kind {
+    case "exam_upcoming":
+      return "已开考"
+    case "low_electricity":
+      return "待处理"
+    default:
+      return "已开课"
     }
   }
 
@@ -166,13 +196,14 @@ struct AhpuLiveActivityWidget: Widget {
   }
 
   private func deepLink(for kind: String) -> URL? {
+    let scheme = AhpuSharedStore.urlScheme
     if kind == "low_electricity" {
-      return URL(string: "ahpunext://electricity")
+      return URL(string: "\(scheme)://electricity")
     }
     if kind == "exam_upcoming" {
-      return URL(string: "ahpunext://exam")
+      return URL(string: "\(scheme)://exam")
     }
-    return URL(string: "ahpunext://timetable")
+    return URL(string: "\(scheme)://timetable")
   }
 }
 #endif

@@ -211,7 +211,10 @@ class _TimetablePageState extends State<TimetablePage> {
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
     final DateTime now = DateTime.now();
-    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForTermCode(
+      widget.controller.snapshot?.termCode,
+      fallbackDate: now,
+    );
     final int currentWeek = sem.weekOf(now).clamp(1, sem.maxWeeks);
 
     return PrismPageScaffold(
