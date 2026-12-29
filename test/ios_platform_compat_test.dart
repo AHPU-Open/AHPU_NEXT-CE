@@ -205,8 +205,9 @@ void main() {
         <tr><td>2026-2027 1</td><td>MATH101</td><td>高等数学</td><td>4</td><td>补考</td><td>65</td><td>1.3</td></tr>
       </table>
       ''';
-      final AcademicSnapshot snap = AcademicController.parseFromHtml(
-        gradeHtmls: const <String>[retakeHtml],
+      final AcademicSnapshot snap = AcademicController.parseAcademicBundle(
+        planHtml: '',
+        gradeHistoryHtml: retakeHtml,
       );
       expect(snap.scores.length, 2);
       expect(snap.scores[0].stableKey, isNot(snap.scores[1].stableKey));
@@ -288,6 +289,7 @@ void main() {
       expect(masked.contains('3220701001'), isFalse);
       expect(masked.contains('ST-SECRET-99'), isFalse);
     });
+  });
 
   group('CampusWebViewPage iOS compatibility', () {
     test('uses iPhone Safari UA on iOS and Android Chrome UA on Android', () {
