@@ -987,18 +987,13 @@ class TimetableController extends ChangeNotifier {
     );
   }
 
-  /// 生成当前学期课表的标准 iCalendar (`.ics`) 文本，便于导入系统日历。
+  /// 生成当前学期课表的标准 iCalendar (`.ics`) 文本（支持整天调课规则与 RFC 5545 转义）。
   String buildIcsContent() {
     final TimetableSnapshot? snap = _snapshot;
-    AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(DateTime.now());
-    if (snap != null && snap.termCode.isNotEmpty) {
-      for (final AhpuSemesterCalendar s in AhpuCalendar.semesters) {
-        if (s.termCode == snap.termCode) {
-          sem = s;
-          break;
-        }
-      }
-    }
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForTermCode(
+      snap?.termCode,
+      fallbackDate: DateTime.now(),
+    );
     final StringBuffer sb = StringBuffer()
       ..writeln('BEGIN:VCALENDAR')
       ..writeln('VERSION:2.0')
@@ -1006,20 +1001,21 @@ class TimetableController extends ChangeNotifier {
       ..writeln('CALSCALE:GREGORIAN');
     if (snap != null) {
       int seq = 0;
-      for (final CourseItem c in snap.courses) {
-        for (final CourseSlot s in c.slots) {
-          final int sIdx = (s.startNode - 1).clamp(
-            0,
-            AhpuCalendar.standardPeriods.length - 1,
-          );
-          final int eIdx = (s.endNode - 1).clamp(
-            0,
-            AhpuCalendar.standardPeriods.length - 1,
-          );
-          for (final int w in s.weeks) {
-            if (w < 1 || w > sem.maxWeeks) continue;
-            final List<DateTime> days = sem.datesOfWeek(w);
-            final DateTime day = days[(s.dayOfWeek - 1).clamp(0, 6)];
+      for (int w = 1; w <= sem.maxWeeks; w++) {
+        final List<DateTime> days = sem.datesOfWeek(w);
+        for (final DateTime day in days) {
+          final List<ScheduledClass> dayClasses = classesForDate(day);
+          for (final ScheduledClass sc in dayClasses) {
+            final CourseItem c = sc.course;
+            final CourseSlot s = sc.slot;
+            final int sIdx = (s.startNode - 1).clamp(
+              0,
+              AhpuCalendar.standardPeriods.length - 1,
+            );
+            final int eIdx = (s.endNode - 1).clamp(
+              0,
+              AhpuCalendar.standardPeriods.length - 1,
+            );
             final DateTime dtStart = _parseTimeOn(
               day,
               AhpuCalendar.standardPeriods[sIdx].start,
@@ -1029,9 +1025,10 @@ class TimetableController extends ChangeNotifier {
               AhpuCalendar.standardPeriods[eIdx].end,
             );
             seq++;
+            final String safeUid = '${c.id.hashCode.abs()}-$w-$seq';
             sb
               ..writeln('BEGIN:VEVENT')
-              ..writeln('UID:ahpu-next-${c.id}-$w-$seq@goesblank')
+              ..writeln('UID:ahpu-next-$safeUid@goesblank')
               ..writeln('DTSTART:${_icsTime(dtStart)}')
               ..writeln('DTEND:${_icsTime(dtEnd)}')
               ..writeln('SUMMARY:${_icsEscape(c.name)}')
@@ -1056,9 +1053,10 @@ class TimetableController extends ChangeNotifier {
           if (ex.timeRange.isNotEmpty) '时间：${ex.timeRange}',
         ].join(' · ');
         seq++;
+        final String safeExamUid = '${ex.id.hashCode.abs()}-$seq';
         sb
           ..writeln('BEGIN:VEVENT')
-          ..writeln('UID:ahpu-next-exam-${ex.id}-$seq@goesblank')
+          ..writeln('UID:ahpu-next-exam-$safeExamUid@goesblank')
           ..writeln('DTSTART:${_icsTime(dtStart)}')
           ..writeln('DTEND:${_icsTime(dtEnd)}')
           ..writeln('SUMMARY:${_icsEscape('[考试] ${ex.courseName}')}')
@@ -1158,8 +1156,12 @@ class TimetableController extends ChangeNotifier {
       '${d.hour.toString().padLeft(2, '0')}'
       '${d.minute.toString().padLeft(2, '0')}00';
 
-  static String _icsEscape(String v) =>
-      v.replaceAll(r'\', r'\\').replaceAll(',', r'\,').replaceAll('\n', r'\n');
+  static String _icsEscape(String v) => v
+      .replaceAll('\r', '')
+      .replaceAll(r'\', r'\\')
+      .replaceAll(';', r'\;')
+      .replaceAll(',', r'\,')
+      .replaceAll('\n', r'\n');
 
   Future<({List<ExamItem> exams, List<UnscheduledExam> unscheduled})>
   _fetchExams(String semesterId) async {

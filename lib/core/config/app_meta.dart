@@ -14,19 +14,19 @@ const String kAppEdition = String.fromEnvironment(
 const bool kIsCommunityEdition = kAppEdition == 'ce';
 
 /// 应用显示名称（本体：`AHPU Next`；社区版：`AHPU Next CE`）。
-const String kAppName = String.fromEnvironment(
-  'APP_NAME',
-  defaultValue: 'AHPU Next',
-);
+const String _envAppName = String.fromEnvironment('APP_NAME');
+const String kAppName = _envAppName != ''
+    ? _envAppName
+    : (kIsCommunityEdition ? 'AHPU Next CE' : 'AHPU Next');
 
 /// 应用内置版本号（与 pubspec.yaml 保持同步，作为离线/测试兜底版本）。
 const String kAppVersion = '0.3.0';
 
 /// 应用开发者 / 维护团队署名。
-const String kAppAuthor = String.fromEnvironment(
-  'APP_AUTHOR',
-  defaultValue: 'GoesBlank',
-);
+const String _envAppAuthor = String.fromEnvironment('APP_AUTHOR');
+const String kAppAuthor = _envAppAuthor != ''
+    ? _envAppAuthor
+    : (kIsCommunityEdition ? 'AHPU-Open 社区维护团队' : 'GoesBlank');
 
 /// 应用开源协议名称。
 const String kAppLicenseName = 'GNU GPL v3.0';
@@ -49,14 +49,14 @@ const String kCommunityEditionRepoUrl =
     'https://github.com/AHPU-Open/AHPU_NEXT-CE';
 
 /// 当前发行版对应的仓库主页地址（用于更新检查、皮肤广场与开源声明）。
-const String kRepoOwner = String.fromEnvironment(
-  'APP_REPO_OWNER',
-  defaultValue: 'goesblank',
-);
-const String kRepoName = String.fromEnvironment(
-  'APP_REPO_NAME',
-  defaultValue: 'AHPU_NEXT',
-);
+const String _envRepoOwner = String.fromEnvironment('APP_REPO_OWNER');
+const String kRepoOwner = _envRepoOwner != ''
+    ? _envRepoOwner
+    : (kIsCommunityEdition ? 'AHPU-Open' : 'goesblank');
+const String _envRepoName = String.fromEnvironment('APP_REPO_NAME');
+const String kRepoName = _envRepoName != ''
+    ? _envRepoName
+    : (kIsCommunityEdition ? 'AHPU_NEXT-CE' : 'AHPU_NEXT');
 const String kRepoUrl = 'https://github.com/$kRepoOwner/$kRepoName';
 
 /// 默认 iOS SideStore / AltStore 订阅源地址（直连源与国内镜像源）。

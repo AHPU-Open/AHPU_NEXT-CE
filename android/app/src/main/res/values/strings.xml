@@ -1,7 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_2x2_label">AHPU Next · 当前/下节课 (2×2)</string>
-    <string name="widget_4x2_label">AHPU Next · 今明双栏课表 (4×2)</string>
-    <string name="widget_4x4_label">AHPU Next · 今明完整课表 (4×4)</string>
-    <string name="widget_4x6_label">AHPU Next · 当周课表 (4×6)</string>
+    <!-- 桌面小组件标签由 android/app/build.gradle.kts 按 APP_LABEL 动态生成，确保官方版与社区版 CE 在系统小组件列表中清晰区分 -->
 </resources>

@@ -383,10 +383,12 @@ class ElectricityController extends ChangeNotifier {
     }
 
     final RegExpMatch? primary = RegExp(
-      r'(?:剩余)?(?:电量|电费|金额|余额)\s*[:：]?\s*(-?\d+(?:\.\d+)?)',
+      r'(?:剩余)?(?:电量|电费|金额|余额)\s*(?:为|是|:|：)?\s*(-?\d+(?:\.\d+)?)',
     ).firstMatch(errmsg);
+    final RegExpMatch? unitMatched =
+        primary ?? RegExp(r'(-?\d+(?:\.\d+)?)\s*(?:元|度)').firstMatch(errmsg);
     final RegExpMatch? fallback =
-        primary ?? RegExp(r'(-?\d+(?:\.\d+)?)').firstMatch(errmsg);
+        unitMatched ?? RegExp(r'(-?\d+(?:\.\d+)?)').firstMatch(errmsg);
     final double? parsed = double.tryParse(fallback?.group(1) ?? '');
     if (parsed == null) {
       throw const CampusServiceError(

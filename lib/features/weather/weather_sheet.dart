@@ -59,12 +59,17 @@ Future<void> showCampusWeatherSheet(
                           child: Text(
                             ctrl.loading
                                 ? '正在获取 ${ctrl.campus.label} 实况天气…'
-                                : (ctrl.error ?? '暂无天气数据，下拉或稍后重试'),
+                                : (ctrl.error ?? '暂无天气数据，点击右侧重试'),
                             style: PrismTypography.subheadline.copyWith(
                               color: p.textSecondary,
                             ),
                           ),
                         ),
+                        if (!ctrl.loading)
+                          TextButton(
+                            onPressed: () => ctrl.refresh(force: true),
+                            child: const Text('重试'),
+                          ),
                       ],
                     ),
                   )

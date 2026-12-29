@@ -419,15 +419,11 @@ class PrismSkinStore extends ChangeNotifier {
     };
     final Map<String, String> stickers = <String, String>{
       if (prevAssets != null) ...prevAssets.cardStickers,
-      if (weatherSticker != null)
-        PrismCardStickerSlot.weather.name: weatherSticker,
-      if (elecSticker != null)
-        PrismCardStickerSlot.electricity.name: elecSticker,
-      if (examSticker != null) PrismCardStickerSlot.exam.name: examSticker,
-      if (secondClassSticker != null)
-        PrismCardStickerSlot.secondClass.name: secondClassSticker,
-      if (academicSticker != null)
-        PrismCardStickerSlot.academic.name: academicSticker,
+      PrismCardStickerSlot.weather.name: ?weatherSticker,
+      PrismCardStickerSlot.electricity.name: ?elecSticker,
+      PrismCardStickerSlot.exam.name: ?examSticker,
+      PrismCardStickerSlot.secondClass.name: ?secondClassSticker,
+      PrismCardStickerSlot.academic.name: ?academicSticker,
     };
 
     final PrismSkinManifest manifest = PrismSkinManifest(

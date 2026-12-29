@@ -50,6 +50,24 @@ GoRouter buildAppRouter({
 }) {
   return GoRouter(
     initialLocation: '/',
+    errorBuilder: (BuildContext context, GoRouterState state) =>
+        PrismPageScaffold(
+          skinPage: PrismSkinPage.home,
+          appBar: AppBar(title: const Text('页面未找到')),
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Text('未识别的跳转地址'),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () => context.go('/'),
+                  child: const Text('返回首页'),
+                ),
+              ],
+            ),
+          ),
+        ),
     routes: <RouteBase>[
       GoRoute(
         path: '/',
@@ -172,10 +190,13 @@ GoRouter buildAppRouter({
       ),
       GoRoute(
         path: '/apps/electricity',
-        builder: (_, _) => ElectricityPage(
-          controller: electricityController,
-          lowBalanceThresholdYuan:
-              timetableController.settings.liveElectricityThresholdYuan,
+        builder: (_, _) => ListenableBuilder(
+          listenable: timetableController,
+          builder: (_, _) => ElectricityPage(
+            controller: electricityController,
+            lowBalanceThresholdYuan:
+                timetableController.settings.liveElectricityThresholdYuan,
+          ),
         ),
       ),
       GoRoute(

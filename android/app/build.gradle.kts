@@ -36,6 +36,10 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["appLabel"] = resolvedAppLabel
+        resValue("string", "widget_2x2_label", "$resolvedAppLabel · 当前/下节课 (2×2)")
+        resValue("string", "widget_4x2_label", "$resolvedAppLabel · 今明双栏课表 (4×2)")
+        resValue("string", "widget_4x4_label", "$resolvedAppLabel · 今明完整课表 (4×4)")
+        resValue("string", "widget_4x6_label", "$resolvedAppLabel · 当周课表 (4×6)")
 
         ndk {
             abiFilters.clear()
