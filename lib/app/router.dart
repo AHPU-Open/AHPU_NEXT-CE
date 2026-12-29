@@ -18,6 +18,7 @@ import '../features/library/library_controller.dart';
 import '../features/library/library_page.dart';
 import '../features/pe_test/pe_test_page.dart';
 import '../features/second_class/second_class_controller.dart';
+import '../features/second_class/second_class_models.dart';
 import '../features/second_class/second_class_page.dart';
 import '../features/services/campus_webview_page.dart';
 import '../features/timetable/timetable_controller.dart';
@@ -104,9 +105,11 @@ GoRouter buildAppRouter({
                     electricityController: electricityController,
                     timetableController: timetableController,
                     bulletinController: bulletinController,
+                    secondClassController: secondClassController,
                     authEngine: authEngine,
                     useFloatingDock: dock,
                     enableAutoUpdateCheck: enableAutoUpdateCheck,
+                    enableSecondClassBroadcast: enableAutoUpdateCheck,
                   ),
                   StudyTab(
                     academicController: academicController,
@@ -120,6 +123,7 @@ GoRouter buildAppRouter({
                     netDetector: netDetector,
                     weatherController: weatherController,
                     timetableController: timetableController,
+                    secondClassController: secondClassController,
                   ),
                 ],
               );

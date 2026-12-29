@@ -13,6 +13,7 @@ import '../../core/net/campus_net.dart';
 import '../../features/academic/academic_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
 import '../../features/second_class/second_class_controller.dart';
+import '../../features/second_class/second_class_models.dart';
 import '../../features/timetable/timetable_controller.dart';
 import '../../features/timetable/timetable_models.dart';
 import '../../features/weather/weather_controller.dart';
@@ -50,6 +51,8 @@ class ProfileTab extends StatelessWidget {
     final double topInset = MediaQuery.paddingOf(context).top;
     final TimetableController ttCtrl =
         timetableController ?? TimetableController.instance;
+    final SecondClassController scCtrl =
+        secondClassController ?? SecondClassController.instance;
 
     return Stack(
       children: <Widget>[

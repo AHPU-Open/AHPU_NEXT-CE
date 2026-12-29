@@ -1700,6 +1700,126 @@ class SecondClassOverview {
   }
 }
 
+/// 第二课堂可报名活动主动弹窗播报偏好配置。
+@immutable
+class SecondClassBroadcastSettings {
+  const SecondClassBroadcastSettings({
+    this.enabled = true,
+    this.cooldownMinutes = 30,
+  });
+
+  final bool enabled;
+  final int cooldownMinutes;
+
+  int get effectiveCooldownMinutes => cooldownMinutes.clamp(5, 720);
+
+  SecondClassBroadcastSettings copyWith({
+    bool? enabled,
+    int? cooldownMinutes,
+  }) {
+    return SecondClassBroadcastSettings(
+      enabled: enabled ?? this.enabled,
+      cooldownMinutes: (cooldownMinutes ?? this.cooldownMinutes).clamp(5, 720),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'enabled': enabled,
+    'cooldownMinutes': effectiveCooldownMinutes,
+  };
+
+  factory SecondClassBroadcastSettings.fromJson(Map<String, dynamic> json) {
+    final int rawCooldown =
+        (json['cooldownMinutes'] as num?)?.toInt() ??
+        int.tryParse('${json['cooldownMinutes'] ?? ''}') ??
+        30;
+    return SecondClassBroadcastSettings(
+      enabled: json['enabled'] is bool ? json['enabled'] as bool : true,
+      cooldownMinutes: rawCooldown.clamp(5, 720),
+    );
+  }
+}
+
+/// 第二课堂主动播报持久化防打扰状态（按学号隔离已读集合、冷却时间与今日静音截止点）。
+@immutable
+class SecondClassBroadcastState {
+  const SecondClassBroadcastState({
+    this.studentId = '',
+    this.seenActivityIds = const <String>[],
+    this.lastCheckedAt,
+    this.mutedUntil,
+  });
+
+  static const int maxSeenHistory = 200;
+
+  final String studentId;
+  final List<String> seenActivityIds;
+  final DateTime? lastCheckedAt;
+  final DateTime? mutedUntil;
+
+  bool isMutedAt([DateTime? now]) {
+    final DateTime? until = mutedUntil;
+    if (until == null) return false;
+    return (now ?? DateTime.now()).isBefore(until);
+  }
+
+  bool isInCooldownAt(Duration cooldown, [DateTime? now]) {
+    final DateTime? last = lastCheckedAt;
+    if (last == null) return false;
+    final DateTime clock = now ?? DateTime.now();
+    if (clock.isBefore(last)) return false;
+    return clock.difference(last) < cooldown;
+  }
+
+  SecondClassBroadcastState copyWith({
+    String? studentId,
+    List<String>? seenActivityIds,
+    DateTime? lastCheckedAt,
+    bool clearLastCheckedAt = false,
+    DateTime? mutedUntil,
+    bool clearMutedUntil = false,
+  }) {
+    return SecondClassBroadcastState(
+      studentId: studentId ?? this.studentId,
+      seenActivityIds: seenActivityIds ?? this.seenActivityIds,
+      lastCheckedAt: clearLastCheckedAt
+          ? null
+          : (lastCheckedAt ?? this.lastCheckedAt),
+      mutedUntil: clearMutedUntil ? null : (mutedUntil ?? this.mutedUntil),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'studentId': studentId,
+    'seenActivityIds': seenActivityIds,
+    if (lastCheckedAt != null) 'lastCheckedAt': lastCheckedAt!.toIso8601String(),
+    if (mutedUntil != null) 'mutedUntil': mutedUntil!.toIso8601String(),
+  };
+
+  factory SecondClassBroadcastState.fromJson(Map<String, dynamic> json) {
+    final List<String> seen = <String>[];
+    final Set<String> dedup = <String>{};
+    final Object? rawSeen = json['seenActivityIds'];
+    if (rawSeen is List) {
+      for (final Object? item in rawSeen) {
+        final String id = '$item'.trim();
+        if (id.isNotEmpty && id != 'null' && dedup.add(id)) {
+          seen.add(id);
+        }
+      }
+    }
+    final List<String> bounded = seen.length > maxSeenHistory
+        ? seen.sublist(seen.length - maxSeenHistory)
+        : seen;
+    return SecondClassBroadcastState(
+      studentId: '${json['studentId'] ?? ''}'.trim(),
+      seenActivityIds: List<String>.unmodifiable(bounded),
+      lastCheckedAt: DateTime.tryParse('${json['lastCheckedAt'] ?? ''}'),
+      mutedUntil: DateTime.tryParse('${json['mutedUntil'] ?? ''}'),
+    );
+  }
+}
+
 String _firstStr(
   Map<String, dynamic> raw,
   List<String> keys, {
