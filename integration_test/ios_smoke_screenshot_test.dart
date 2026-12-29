@@ -1,5 +1,6 @@
 import 'package:ahpu_next/app/app.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
+import 'package:ahpu_next/core/config/app_meta.dart';
 import 'package:ahpu_next/core/logging/app_log.dart';
 import 'package:ahpu_next/core/net/campus_net.dart';
 import 'package:ahpu_next/core/net/http_pool.dart';
@@ -42,43 +43,40 @@ void main() {
 
     // 切换至「学习」Tab
     final Finder studyTab = find.text('学习');
-    if (studyTab.evaluate().isNotEmpty) {
-      await tester.tap(studyTab.last);
-      await _pumpFrames(tester, count: 8);
-      expect(tester.takeException(), isNull);
-      await binding.takeScreenshot('02_study');
-    }
+    expect(studyTab, findsWidgets);
+    await tester.tap(studyTab.last);
+    await _pumpFrames(tester, count: 8);
+    expect(tester.takeException(), isNull);
+    await binding.takeScreenshot('02_study');
 
     // 切换至「我的」Tab
     final Finder profileTab = find.text('我的');
-    if (profileTab.evaluate().isNotEmpty) {
-      await tester.tap(profileTab.last);
-      await _pumpFrames(tester, count: 8);
-      expect(tester.takeException(), isNull);
-      await binding.takeScreenshot('03_profile');
-    }
+    expect(profileTab, findsWidgets);
+    await tester.tap(profileTab.last);
+    await _pumpFrames(tester, count: 8);
+    expect(tester.takeException(), isNull);
+    await binding.takeScreenshot('03_profile');
 
     // 进入「外观、主题色与图标」页
     final Finder appearanceEntry = find.text('外观、主题色与图标');
-    if (appearanceEntry.evaluate().isNotEmpty) {
-      await tester.tap(appearanceEntry.first);
-      await _pumpFrames(tester, count: 8);
-      expect(tester.takeException(), isNull);
-      await binding.takeScreenshot('04_appearance');
+    expect(appearanceEntry, findsWidgets);
+    await tester.tap(appearanceEntry.first);
+    await _pumpFrames(tester, count: 8);
+    expect(tester.takeException(), isNull);
+    await binding.takeScreenshot('04_appearance');
 
-      // 返回「我的」Tab
-      final Finder backBtn = find.byTooltip('Back');
-      if (backBtn.evaluate().isNotEmpty) {
-        await tester.tap(backBtn.first);
+    // 返回「我的」Tab
+    final Finder backBtn = find.byTooltip('Back');
+    if (backBtn.evaluate().isNotEmpty) {
+      await tester.tap(backBtn.first);
+      await _pumpFrames(tester, count: 6);
+    } else {
+      final NavigatorState nav = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      if (nav.canPop()) {
+        nav.pop();
         await _pumpFrames(tester, count: 6);
-      } else {
-        final NavigatorState nav = tester.state<NavigatorState>(
-          find.byType(Navigator).first,
-        );
-        if (nav.canPop()) {
-          nav.pop();
-          await _pumpFrames(tester, count: 6);
-        }
       }
     }
 
@@ -105,18 +103,17 @@ void main() {
       }
     }
 
-    // 滚动并进入「关于 AHPU Next」页
+    // 滚动并进入「关于 $kAppName」页
     final Finder scrollables = find.byType(Scrollable);
     if (scrollables.evaluate().isNotEmpty) {
       await tester.drag(scrollables.first, const Offset(0, -360));
       await _pumpFrames(tester, count: 6);
     }
-    final Finder aboutEntry = find.text('关于 AHPU Next');
-    if (aboutEntry.evaluate().isNotEmpty) {
-      await tester.tap(aboutEntry.first);
-      await _pumpFrames(tester, count: 8);
-      expect(tester.takeException(), isNull);
-      await binding.takeScreenshot('05_about');
-    }
+    final Finder aboutEntry = find.text('关于 $kAppName');
+    expect(aboutEntry, findsWidgets);
+    await tester.tap(aboutEntry.first);
+    await _pumpFrames(tester, count: 8);
+    expect(tester.takeException(), isNull);
+    await binding.takeScreenshot('05_about');
   });
 }

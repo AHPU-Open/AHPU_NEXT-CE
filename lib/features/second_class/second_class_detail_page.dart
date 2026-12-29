@@ -2091,9 +2091,10 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
           },
           onWebResourceError: (WebResourceError err) {
             if (err.isForMainFrame == false || !mounted) return;
-            final String desc = err.description.toUpperCase();
-            if (desc.contains('ERR_ABORTED') ||
-                desc.contains('ERR_UNKNOWN_URL_SCHEME')) {
+            if (isBenignWebViewResourceError(
+              errorCode: err.errorCode,
+              description: err.description,
+            )) {
               return;
             }
             setState(() => _error = '第二课堂网页加载失败（${err.description}），请重试');

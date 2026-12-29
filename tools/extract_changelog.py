@@ -29,17 +29,34 @@ def extract_version_notes(changelog_text: str, tag: str) -> str | None:
 
     start = match.end()
     rest = changelog_text[start:]
-    next_sep = re.search(r"^\s*(?:---+\s*$|##\s+)", rest, re.MULTILINE)
-    section = rest[: next_sep.start()] if next_sep else rest
-    body = section.strip()
+    next_heading = re.search(r"^\s*##\s+", rest, re.MULTILINE)
+    section = rest[: next_heading.start()] if next_heading else rest
+    # 仅去除章节末尾作为分隔线的独立 `---`，保留正文中可能存在的水平线
+    body = re.sub(r"(?:\r?\n\s*---+\s*)+$", "", section.strip()).strip()
     return body if body else None
+
+
+def run_self_test() -> int:
+    sample = (
+        "# Changelog\n\n"
+        "## v0.3.0（2026-12-27）\n\n"
+        "- 新增功能 A\n\n---\n\n- 补充说明 B\n\n---\n\n"
+        "## v0.2.0（2026-12-20）\n\n- 旧版特性\n"
+    )
+    notes = extract_version_notes(sample, "v0.3.0")
+    assert notes is not None and "新增功能 A" in notes and "补充说明 B" in notes
+    assert "旧版特性" not in notes
+    assert extract_version_notes(sample, "v9.9.9") is None
+    print("OK: extract_changelog self-test passed.")
+    return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Extract release notes for a tag from CHANGELOG.md",
     )
-    parser.add_argument("--tag", required=True, help="Release tag, e.g. v0.1.12")
+    parser.add_argument("--tag", default="", help="Release tag, e.g. v0.1.12")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in self-test")
     parser.add_argument(
         "--changelog",
         default="CHANGELOG.md",
@@ -68,6 +85,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.self_test:
+        return run_self_test()
+    if not args.tag:
+        parser.error("the following arguments are required: --tag (or use --self-test)")
+
     changelog_path = pathlib.Path(args.changelog)
     if not changelog_path.is_file():
         print(
@@ -83,6 +105,10 @@ def main() -> int:
             f"[extract_changelog] Warning: section for {args.tag} not found in {changelog_path}",
             file=sys.stderr,
         )
+        if args.out:
+            out_path = pathlib.Path(args.out)
+            if out_path.exists():
+                out_path.unlink()
         if args.strict:
             return 1
         return 0

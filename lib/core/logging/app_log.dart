@@ -5,7 +5,10 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:path_provider/path_provider.dart';
+
+import '../config/app_meta.dart';
 
 /// 诊断日志级别。
 enum LogLevel {
@@ -106,7 +109,7 @@ abstract final class DiagnosticRedactor {
   };
 
   static final RegExp _ticketRe = RegExp(
-    r'(ticket|accessToken|access_token|entoken|token|userId|yb_uid|openId|verify_request|lt|execution|CASTGC|JSESSIONID|GUESTSESSIONID|password|pwd|roomNo|room|email|idCard)(=|%3D)([^&\s;"\x27]+)',
+    r'(ticket|accessToken|access_token|entoken|token|userId|yb_uid|openId|verify_request|lt|execution|CASTGC|MOD_AUTH_CAS|JSESSIONID|GUESTSESSIONID|SESSION|password|pwd|roomNo|room|email|idCard)(=|%3D)([^&\s;"\x27]+)',
     caseSensitive: false,
   );
   static final RegExp _bearerRe = RegExp(
@@ -115,6 +118,14 @@ abstract final class DiagnosticRedactor {
   );
   static final RegExp _jwtRe = RegExp(
     r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b',
+  );
+  // 匹配 18 位中国居民身份证号
+  static final RegExp _idCardRe = RegExp(
+    r'\b([1-9]\d{5})(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}([\dXx])\b',
+  );
+  // 匹配电子邮箱
+  static final RegExp _emailRe = RegExp(
+    r'\b([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b',
   );
   // 匹配 12 位学号（首数字 1-9），避免误伤 13 位毫秒级时间戳
   static final RegExp _studentIdRe = RegExp(r'\b([1-9]\d{3})\d{4}(\d{4})\b');
@@ -127,11 +138,15 @@ abstract final class DiagnosticRedactor {
     caseSensitive: false,
   );
   static final RegExp _jsonPersonalRe = RegExp(
-    r'("(?:xm|name|realName|phone|mobile|studentId|xh|userId|yb_uid|openId|room|roomNo|dorm|email|idCard|cardNo|token|access_token|password|pwd)"\s*:\s*")([^"]{1,64})(")',
+    r'("(?:xm|name|realName|phone|mobile|studentId|xh|userId|yb_uid|openId|room|roomNo|dorm|email|idCard|cardNo|token|access_token|password|pwd|castgc|cookie)"\s*:\s*")([^"]+)(")',
+    caseSensitive: false,
+  );
+  static final RegExp _jsonPersonalNumRe = RegExp(
+    r'("(?:phone|mobile|studentId|xh|userId|yb_uid|room|roomNo|idCard|cardNo)"\s*:\s*)(\d{3,20})\b',
     caseSensitive: false,
   );
 
-  /// 对字符串中的票据、令牌、JWT、学号、手机号与姓名进行定点脱敏。
+  /// 对字符串中的票据、令牌、JWT、身份证、邮箱、学号、手机号与姓名进行定点脱敏。
   static String redactText(String raw) {
     if (raw.isEmpty) return raw;
     var out = raw.replaceAllMapped(
@@ -140,6 +155,14 @@ abstract final class DiagnosticRedactor {
     );
     out = out.replaceAllMapped(_bearerRe, (Match m) => '${m.group(1)}***');
     out = out.replaceAll(_jwtRe, 'eyJ***');
+    out = out.replaceAllMapped(
+      _idCardRe,
+      (Match m) => '${m.group(1)}***********${m.group(2)}',
+    );
+    out = out.replaceAllMapped(
+      _emailRe,
+      (Match m) => '${m.group(1)}***@${m.group(2)}',
+    );
     out = out.replaceAllMapped(
       _studentIdRe,
       (Match m) => '${m.group(1)}****${m.group(2)}',
@@ -159,6 +182,10 @@ abstract final class DiagnosticRedactor {
     out = out.replaceAllMapped(
       _jsonPersonalRe,
       (Match m) => '${m.group(1)}***${m.group(3)}',
+    );
+    out = out.replaceAllMapped(
+      _jsonPersonalNumRe,
+      (Match m) => '${m.group(1)}"***"',
     );
     return out;
   }
@@ -258,12 +285,23 @@ abstract final class DiagnosticRedactor {
     );
   }
 
+  static bool _isSensitiveKey(String lowerKey) {
+    if (_sensitiveKeys.contains(lowerKey)) return true;
+    return lowerKey.contains('password') ||
+        lowerKey.contains('passwd') ||
+        lowerKey.contains('token') ||
+        lowerKey.contains('cookie') ||
+        lowerKey.contains('secret') ||
+        lowerKey.contains('idcard') ||
+        lowerKey.contains('privatekey');
+  }
+
   /// 对结构化日志字段递归脱敏。
   static Map<String, Object?> redactMap(Map<String, Object?> input) {
     final Map<String, Object?> result = <String, Object?>{};
     for (final MapEntry<String, Object?> entry in input.entries) {
       final String lowerKey = entry.key.toLowerCase();
-      if (_sensitiveKeys.contains(lowerKey)) {
+      if (_isSensitiveKey(lowerKey)) {
         result[entry.key] = '***';
         continue;
       }
@@ -384,7 +422,7 @@ class AppLog {
       _entries.removeFirst();
     }
     _entries.addLast(entry);
-    revision.value++;
+    _bumpRevisionSafely();
 
     if (kDebugMode || verboseConsole || level.index >= LogLevel.warning.index) {
       developer.log(
@@ -401,6 +439,29 @@ class AppLog {
     _enqueueDiskWrite(entry.toLine());
   }
 
+  bool _revisionBumpScheduled = false;
+
+  void _bumpRevisionSafely() {
+    bool inBuild = false;
+    try {
+      inBuild =
+          SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks;
+    } catch (_) {
+      inBuild = false;
+    }
+    if (!inBuild) {
+      revision.value++;
+      return;
+    }
+    if (_revisionBumpScheduled) return;
+    _revisionBumpScheduled = true;
+    scheduleMicrotask(() {
+      _revisionBumpScheduled = false;
+      revision.value++;
+    });
+  }
+
   void _enqueueDiskWrite(String line) {
     _writeChain = _writeChain.then((_) async {
       try {
@@ -409,12 +470,11 @@ class AppLog {
         if (await file.exists()) {
           final int len = await file.length();
           if (len > _maxDiskBytes) {
-            final String content = await file.readAsString();
-            final int cut = content.length ~/ 2;
-            final int newline = content.indexOf('\n', cut);
-            final String trimmed =
-                newline >= 0 ? content.substring(newline + 1) : '';
-            await file.writeAsString(trimmed, flush: false);
+            final File prevFile = File('${file.path}.prev');
+            if (await prevFile.exists()) {
+              await prevFile.delete();
+            }
+            await file.rename(prevFile.path);
           }
         }
         await file.writeAsString('$line\n', mode: FileMode.append, flush: false);
@@ -465,7 +525,7 @@ class AppLog {
     }
     final Map<String, Object?> header = DiagnosticRedactor.redactMap(
       <String, Object?>{
-        'app': 'AHPU Next',
+        'app': kAppName,
         'exportedAt': DateTime.now().toIso8601String(),
         'os': Platform.operatingSystem,
         'osVersion': Platform.operatingSystemVersion,
@@ -499,18 +559,19 @@ class AppLog {
     if (!await exportDir.exists()) {
       await exportDir.create(recursive: true);
     }
-    // 清理旧导出文件，仅保留最近 5 份
+    // 异步清理旧导出文件，仅保留最近 5 份（避免阻塞 UI 线程）
     try {
-      final List<File> existing = exportDir
-          .listSync()
-          .whereType<File>()
-          .toList()
-        ..sort(
-          (File a, File b) =>
-              b.lastModifiedSync().compareTo(a.lastModifiedSync()),
-        );
+      final List<({File file, DateTime modified})> existing =
+          <({File file, DateTime modified})>[];
+      await for (final FileSystemEntity entity in exportDir.list()) {
+        if (entity is File) {
+          final DateTime mod = await entity.lastModified();
+          existing.add((file: entity, modified: mod));
+        }
+      }
+      existing.sort((a, b) => b.modified.compareTo(a.modified));
       for (int i = 4; i < existing.length; i++) {
-        await existing[i].delete();
+        await existing[i].file.delete();
       }
     } catch (_) {}
 
@@ -522,19 +583,29 @@ class AppLog {
     return out;
   }
 
-  /// 一键清空本机内存与磁盘诊断日志。
+  /// 一键清空本机内存、磁盘诊断日志与历史导出文件（串行纳入写队列防并发竞态）。
   Future<void> clear() async {
     _entries.clear();
-    revision.value++;
-    await _writeChain;
-    try {
-      final File? file = await _resolveLogFile();
-      if (file != null && await file.exists()) {
-        await file.delete();
+    _bumpRevisionSafely();
+    _writeChain = _writeChain.then((_) async {
+      try {
+        final File? file = await _resolveLogFile();
+        if (file != null) {
+          if (await file.exists()) await file.delete();
+          final File prevFile = File('${file.path}.prev');
+          if (await prevFile.exists()) await prevFile.delete();
+          final Directory exportDir = Directory(
+            '${file.parent.path}${Platform.pathSeparator}exports',
+          );
+          if (await exportDir.exists()) {
+            await exportDir.delete(recursive: true);
+          }
+        }
+      } catch (_) {
+        // 忽略清理异常
       }
-    } catch (_) {
-      // 忽略清理异常
-    }
+    });
+    await _writeChain;
   }
 }
 

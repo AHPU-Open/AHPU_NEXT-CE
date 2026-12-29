@@ -11,7 +11,7 @@
 [![CI](https://img.shields.io/github/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/goesblank/AHPU_NEXT/actions/workflows/ci.yml)
 [![Discussions](https://img.shields.io/github/discussions/goesblank/AHPU_NEXT?label=Discussions&color=7C3AED)](https://github.com/goesblank/AHPU_NEXT/discussions)
 [![QQ Group](https://img.shields.io/badge/QQ%20群-190749704-12B7F5)](https://github.com/goesblank/AHPU_NEXT#qq-%E4%BA%A4%E6%B5%81%E7%BE%A4)
-[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20(Beta)-10B981)](https://github.com/goesblank/AHPU_NEXT/releases)
+[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS-10B981)](https://github.com/goesblank/AHPU_NEXT/releases)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47.4-02569B)](https://flutter.dev)
 
 </div>
@@ -20,7 +20,7 @@
 
 ---
 
-## v0.2.0 里程碑亮点
+## v0.3.0 核心里程碑亮点
 
 - **100% 全覆盖 `.ahputheme` 皮肤引擎 + 在线皮肤广场 + DIY / AI 制皮**：全站页面统一迁入 `PrismPageScaffold` 防覆盖容器，支持在线社区皮肤广场（多源加速镜像 + SHA-256 强制校验）、手机端 DIY 皮肤工坊（自动取色 / 一键克隆 / 实时预览）、AI 协作制皮手册（[AI_SKIN_PROMPT.md](docs/AI_SKIN_PROMPT.md)）、零存储权限 SAF 导入与 QQ/微信直达导入，壁纸与贴纸同步延伸至 4 尺寸桌面小组件与 Android 16 实况通知。
 - **深度重构的课表实况通知（Live Capsule v2）**：支持 **7 天离线课表与考试队列**、自适应刷新节拍、课间无缝连堂衔接、三种状态栏胶囊模式（智能 / 倒计时 / 教室时间）、低电费**夜间静默免打扰**与全新实况操控台；Android 16+ 自动晋升状态栏原生胶囊，Android 7–15 无缝降级置顶倒计时卡。

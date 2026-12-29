@@ -8,13 +8,14 @@ import android.os.Bundle
 import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.concurrent.thread
 
 /**
  * 外部 `.ahputheme` 皮肤包一键直装跳板页面（供 QQ / 微信 / 系统文件管理器调用）。
  *
  * 同时兼容 `ACTION_VIEW` 与 `ACTION_SEND`（`intent.data` / `EXTRA_STREAM` / `clipData`），
- * 预检 ZIP 魔数并流式安全复制（≤ 25 MB）至应用私有缓存目录后移交给 `MainActivity`，
- * 失败时给出清晰中文 Toast 反馈，避免静默闪退。
+ * 在后台线程预检 ZIP 魔数并流式安全复制（≤ 25 MB）至应用私有缓存目录后移交给 `MainActivity`，
+ * 拒绝读取应用自身私有数据目录 `file://` URI，失败时给出清晰中文 Toast 反馈。
  */
 class SkinImportActivity : Activity() {
     companion object {
@@ -37,23 +38,31 @@ class SkinImportActivity : Activity() {
             return
         }
 
-        when (val res = copyUriToCache(uri)) {
-            is CopyOutcome.Success -> {
-                val launch = Intent(this, MainActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP,
-                    )
-                    putExtra(EXTRA_INCOMING_SKIN_PATH, res.file.absolutePath)
+        val appCtx = applicationContext
+        thread(name = "ahpu-skin-import", isDaemon = true) {
+            val res = copyUriToCache(uri)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    when (res) {
+                        is CopyOutcome.Success -> {
+                            val launch = Intent(appCtx, MainActivity::class.java).apply {
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                        Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                                )
+                                putExtra(EXTRA_INCOMING_SKIN_PATH, res.file.absolutePath)
+                            }
+                            startActivity(launch)
+                        }
+                        is CopyOutcome.Failure -> {
+                            Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    finish()
                 }
-                startActivity(launch)
-            }
-            is CopyOutcome.Failure -> {
-                Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
             }
         }
-        finish()
     }
 
     private fun extractIncomingUri(intent: Intent?): Uri? {
@@ -90,6 +99,17 @@ class SkinImportActivity : Activity() {
 
     private fun copyUriToCache(uri: Uri): CopyOutcome {
         return try {
+            if ("file".equals(uri.scheme, ignoreCase = true)) {
+                val rawPath = uri.path.orEmpty()
+                if (rawPath.isBlank()) {
+                    return CopyOutcome.Failure("无法识别该皮肤包路径")
+                }
+                val targetCanonical = File(rawPath).canonicalPath
+                val dataRoot = File(applicationInfo.dataDir).canonicalPath
+                if (targetCanonical == dataRoot || targetCanonical.startsWith("$dataRoot${File.separator}")) {
+                    return CopyOutcome.Failure("拒绝读取受保护的应用内部路径")
+                }
+            }
             pruneOldIncomingFiles()
             val outFile = File(cacheDir, "$CACHE_PREFIX${System.currentTimeMillis()}.ahputheme")
             val input = contentResolver.openInputStream(uri)

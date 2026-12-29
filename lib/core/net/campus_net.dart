@@ -180,6 +180,23 @@ class CampusNetDetector {
         const Duration(seconds: 2),
       );
       await res.drain<void>().timeout(const Duration(milliseconds: 500));
+      if (res.statusCode >= 300 && res.statusCode < 400) {
+        final String? loc = res.headers.value(HttpHeaders.locationHeader);
+        if (loc != null && loc.isNotEmpty) {
+          final Uri? target = Uri.tryParse(loc.trim());
+          if (target != null && target.hasAuthority) {
+            final String h = target.host.toLowerCase();
+            final String rootSuffix = CampusHosts.jwxt.contains('.')
+                ? CampusHosts.jwxt.substring(CampusHosts.jwxt.indexOf('.')).toLowerCase()
+                : '';
+            if (h != CampusHosts.jwxt.toLowerCase() &&
+                h != CampusHosts.authserver.toLowerCase() &&
+                (rootSuffix.isEmpty || !h.endsWith(rootSuffix))) {
+              return false;
+            }
+          }
+        }
+      }
       return res.statusCode >= 200 && res.statusCode < 500;
     } catch (_) {
       return false;

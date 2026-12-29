@@ -34,50 +34,99 @@ WIDGET_DIR = IOS_DIR.join('AhpuWidgetExtension')
 BUNDLE_ID = (ENV['IOS_BUNDLE_ID'] && !ENV['IOS_BUNDLE_ID'].strip.empty?) ? ENV['IOS_BUNDLE_ID'].strip : 'com.goesblank.ahpu-next'
 APP_GROUP_ID = (ENV['IOS_APP_GROUP'] && !ENV['IOS_APP_GROUP'].strip.empty?) ? ENV['IOS_APP_GROUP'].strip : 'group.com.goesblank.ahpu-next'
 DISPLAY_NAME = (ENV['IOS_DISPLAY_NAME'] && !ENV['IOS_DISPLAY_NAME'].strip.empty?) ? ENV['IOS_DISPLAY_NAME'].strip : 'AHPU Next'
+URL_SCHEME = (ENV['IOS_URL_SCHEME'] && !ENV['IOS_URL_SCHEME'].strip.empty?) ? ENV['IOS_URL_SCHEME'].strip : (BUNDLE_ID.end_with?('.ce') ? 'ahpunext-ce' : 'ahpunext')
+THEME_UTI = "#{BUNDLE_ID}.theme"
 WIDGET_TARGET_NAME = 'AhpuWidgetExtension'
 WIDGET_BUNDLE_ID = "#{BUNDLE_ID}.#{WIDGET_TARGET_NAME}"
 MIN_IOS = '15.0'
 
-# 若通过环境变量指定了非默认风味（如社区版 CE），同步覆写 Info.plist / entitlements 以支持与本体同机共存
+# 结构化同步 Info.plist / entitlements（幂等、XML 安全，彻底支持官方版与 CE 社区版同机共存）
+def sync_plist_field(path, errors, changes, label)
+  return unless path.file?
+
+  plist = Xcodeproj::Plist.read_from_path(path.to_s)
+  changed = yield(plist)
+  return unless changed
+
+  if VERIFY_ONLY
+    errors << "#{path.relative_path_from(ROOT)}: #{label} does not match expected edition settings"
+  else
+    Xcodeproj::Plist.write_to_path(plist, path.to_s)
+    changes << "Updated #{label} in #{path.relative_path_from(ROOT)}"
+  end
+end
+
 def sync_ios_edition_files(errors, changes)
-  default_group = 'group.com.goesblank.ahpu-next'
-  default_name = 'AHPU Next'
-
-  if APP_GROUP_ID != default_group
-    [
-      RUNNER_DIR.join('Runner.entitlements'),
-      RUNNER_DIR.join('Info.plist'),
-      WIDGET_DIR.join('AhpuWidgetExtension.entitlements'),
-      WIDGET_DIR.join('Info.plist'),
-    ].each do |path|
-      next unless path.file?
-
-      content = path.read
-      next unless content.include?(default_group)
-
-      if VERIFY_ONLY
-        errors << "#{path.basename} still references #{default_group} instead of #{APP_GROUP_ID}"
+  [
+    RUNNER_DIR.join('Runner.entitlements'),
+    WIDGET_DIR.join('AhpuWidgetExtension.entitlements'),
+  ].each do |ent_path|
+    sync_plist_field(ent_path, errors, changes, "application-groups=#{APP_GROUP_ID}") do |plist|
+      if plist.key?('keychain-access-groups')
+        errors << "#{ent_path.basename} MUST NOT contain keychain-access-groups (sideload -34018 hazard)"
+      end
+      expected = [APP_GROUP_ID]
+      if plist['com.apple.security.application-groups'] != expected
+        plist['com.apple.security.application-groups'] = expected
+        true
       else
-        path.write(content.gsub(default_group, APP_GROUP_ID))
-        changes << "Updated App Group to #{APP_GROUP_ID} in #{path.relative_path_from(ROOT)}"
+        false
       end
     end
   end
 
-  if DISPLAY_NAME != default_name
-    runner_plist = RUNNER_DIR.join('Info.plist')
-    if runner_plist.file?
-      content = runner_plist.read
-      target_block = "<key>CFBundleDisplayName</key>\n\t<string>#{default_name}</string>"
-      if content.include?(target_block)
-        if VERIFY_ONLY
-          errors << "Runner/Info.plist CFBundleDisplayName is still #{default_name} instead of #{DISPLAY_NAME}"
-        else
-          runner_plist.write(content.sub(target_block, "<key>CFBundleDisplayName</key>\n\t<string>#{DISPLAY_NAME}</string>"))
-          changes << "Updated CFBundleDisplayName to #{DISPLAY_NAME} in ios/Runner/Info.plist"
-        end
+  runner_plist = RUNNER_DIR.join('Info.plist')
+  sync_plist_field(runner_plist, errors, changes, "edition metadata (#{DISPLAY_NAME} / #{APP_GROUP_ID} / #{URL_SCHEME})") do |plist|
+    dirty = false
+    if plist['ALTAppGroups'] != [APP_GROUP_ID]
+      plist['ALTAppGroups'] = [APP_GROUP_ID]
+      dirty = true
+    end
+    if plist['CFBundleDisplayName'] != DISPLAY_NAME
+      plist['CFBundleDisplayName'] = DISPLAY_NAME
+      dirty = true
+    end
+    if plist['CFBundleURLTypes'].is_a?(Array) && plist['CFBundleURLTypes'].first.is_a?(Hash)
+      first_url = plist['CFBundleURLTypes'].first
+      if first_url['CFBundleURLName'] != BUNDLE_ID || first_url['CFBundleURLSchemes'] != [URL_SCHEME]
+        first_url['CFBundleURLName'] = BUNDLE_ID
+        first_url['CFBundleURLSchemes'] = [URL_SCHEME]
+        dirty = true
       end
     end
+    theme_label = "#{DISPLAY_NAME} 皮肤包"
+    if plist['CFBundleDocumentTypes'].is_a?(Array) && plist['CFBundleDocumentTypes'].first.is_a?(Hash)
+      doc = plist['CFBundleDocumentTypes'].first
+      if doc['CFBundleTypeName'] != theme_label || doc['LSItemContentTypes'] != [THEME_UTI]
+        doc['CFBundleTypeName'] = theme_label
+        doc['LSItemContentTypes'] = [THEME_UTI]
+        dirty = true
+      end
+    end
+    if plist['UTExportedTypeDeclarations'].is_a?(Array) && plist['UTExportedTypeDeclarations'].first.is_a?(Hash)
+      uti = plist['UTExportedTypeDeclarations'].first
+      if uti['UTTypeDescription'] != theme_label || uti['UTTypeIdentifier'] != THEME_UTI
+        uti['UTTypeDescription'] = theme_label
+        uti['UTTypeIdentifier'] = THEME_UTI
+        dirty = true
+      end
+    end
+    dirty
+  end
+
+  widget_plist = WIDGET_DIR.join('Info.plist')
+  widget_display = "#{DISPLAY_NAME} 小组件"
+  sync_plist_field(widget_plist, errors, changes, "widget edition metadata (#{widget_display} / #{APP_GROUP_ID})") do |plist|
+    dirty = false
+    if plist['ALTAppGroups'] != [APP_GROUP_ID]
+      plist['ALTAppGroups'] = [APP_GROUP_ID]
+      dirty = true
+    end
+    if plist['CFBundleDisplayName'] != widget_display
+      plist['CFBundleDisplayName'] = widget_display
+      dirty = true
+    end
+    dirty
   end
 end
 
@@ -111,7 +160,10 @@ def ensure_group(parent, name, path)
 end
 
 def ensure_source_in_target(group, target, filename, full_path, errors, changes, label)
-  return unless full_path.file?
+  unless full_path.file?
+    errors << "#{label}: required source file #{filename} is missing on disk (#{full_path})" if VERIFY_ONLY
+    return
+  end
 
   source_phase = target.source_build_phase
   in_compile = source_phase.files.any? do |bf|
@@ -182,14 +234,18 @@ runner_target.build_configurations.each do |cfg|
   end
 end
 
-# 同步修正 RunnerTests Bundle ID
+# 同步修正并校验 RunnerTests Bundle ID
 tests_target = project.targets.find { |t| t.name == 'RunnerTests' }
 if tests_target
   tests_target.build_configurations.each do |cfg|
     expected = "#{BUNDLE_ID}.RunnerTests"
-    if cfg.build_settings['PRODUCT_BUNDLE_IDENTIFIER'].to_s != expected && !VERIFY_ONLY
-      cfg.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = expected
-      changes << "Set RunnerTests #{cfg.name} PRODUCT_BUNDLE_IDENTIFIER=#{expected}"
+    if cfg.build_settings['PRODUCT_BUNDLE_IDENTIFIER'].to_s != expected
+      if VERIFY_ONLY
+        errors << "RunnerTests #{cfg.name} PRODUCT_BUNDLE_IDENTIFIER != #{expected}"
+      else
+        cfg.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = expected
+        changes << "Set RunnerTests #{cfg.name} PRODUCT_BUNDLE_IDENTIFIER=#{expected}"
+      end
     end
   end
 end

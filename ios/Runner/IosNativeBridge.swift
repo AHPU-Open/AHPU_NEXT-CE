@@ -19,8 +19,17 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
   private static let channelName = "com.goesblank.ahpu_next/native"
   private static let reminderPrefix = "ahpu_rem_"
   private static let maxPendingReminders = 60
+  private static let maxSkinImportBytes: Int64 = 25 * 1024 * 1024
+  private static let maxHttpBodyBytes: Int = 2 * 1024 * 1024
+  private static let maxDownloadBytes: Int64 = 200 * 1024 * 1024
+
+  private let widgetSyncQueue = DispatchQueue(label: "com.goesblank.ahpu_next.widget_sync", qos: .utility)
+  private let skinImportQueue = DispatchQueue(label: "com.goesblank.ahpu_next.skin_import", qos: .userInitiated)
+  private let reminderSyncQueue = DispatchQueue(label: "com.goesblank.ahpu_next.reminders", qos: .utility)
+  private var reminderSyncGen: Int = 0
 
   private var channel: FlutterMethodChannel?
+  private var dartConsumedInitial: Bool = false
   private var pendingRoute: String?
   private var pendingSkinPath: String?
 
@@ -45,7 +54,8 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
   /// 以及来自桌面小组件与灵动岛点击的 `ahpunext://` 深度链接。
   @discardableResult
   func handleIncomingUrl(_ url: URL) -> Bool {
-    if url.scheme?.lowercased() == "ahpunext" {
+    let incomingScheme = url.scheme?.lowercased() ?? ""
+    if incomingScheme == "ahpunext" || incomingScheme == AhpuSharedStore.urlScheme.lowercased() {
       let host = (url.host ?? "").lowercased()
       switch host {
       case "electricity":
@@ -61,53 +71,90 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
     let ext = url.pathExtension.lowercased()
     guard ext == "ahputheme" || ext == "zip" else { return false }
 
-    let scoped = url.startAccessingSecurityScopedResource()
-    defer {
-      if scoped {
-        url.stopAccessingSecurityScopedResource()
+    skinImportQueue.async { [weak self] in
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer {
+        if scoped {
+          url.stopAccessingSecurityScopedResource()
+        }
       }
-    }
 
-    do {
-      let fm = FileManager.default
-      let caches = try fm.url(
-        for: .cachesDirectory,
-        in: .userDomainMask,
-        appropriateFor: nil,
-        create: true
-      )
-      let dir = caches.appendingPathComponent("incoming_skins", isDirectory: true)
-      if !fm.fileExists(atPath: dir.path) {
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      do {
+        let fm = FileManager.default
+        let attrs = try fm.attributesOfItem(atPath: url.path)
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        guard size >= 4 && size <= Self.maxSkinImportBytes else { return }
+
+        // 校验 ZIP 魔数 (PK\x03\x04)
+        let fh = try FileHandle(forReadingFrom: url)
+        let magic = fh.readData(ofLength: 4)
+        try? fh.close()
+        guard magic.count == 4,
+              magic[0] == 0x50, magic[1] == 0x4B, magic[2] == 0x03, magic[3] == 0x04 else {
+          return
+        }
+
+        let caches = try fm.url(
+          for: .cachesDirectory,
+          in: .userDomainMask,
+          appropriateFor: nil,
+          create: true
+        )
+        let dir = caches.appendingPathComponent("incoming_skins", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path) {
+          try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        // 清理历史临时皮肤文件，仅保留最近 3 份
+        if let existing = try? fm.contentsOfDirectory(
+          at: dir,
+          includingPropertiesForKeys: [.contentModificationDateKey],
+          options: [.skipsHiddenFiles]
+        ), existing.count > 3 {
+          let sorted = existing.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da > db
+          }
+          for old in sorted.dropFirst(3) {
+            try? fm.removeItem(at: old)
+          }
+        }
+
+        let safeName = url.lastPathComponent.isEmpty
+          ? "skin_\(Int(Date().timeIntervalSince1970)).ahputheme"
+          : url.lastPathComponent
+        let dest = dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970 * 1000))_\(safeName)")
+        if fm.fileExists(atPath: dest.path) {
+          try fm.removeItem(at: dest)
+        }
+        try fm.copyItem(at: url, to: dest)
+        let path = dest.path
+        DispatchQueue.main.async { [weak self] in
+          guard let self = self else { return }
+          if self.dartConsumedInitial, let ch = self.channel {
+            ch.invokeMethod("onIncomingSkinFile", arguments: path)
+          } else {
+            self.pendingSkinPath = path
+          }
+        }
+      } catch {
+        // 忽略无效外部文件
       }
-      let safeName = url.lastPathComponent.isEmpty
-        ? "skin_\(Int(Date().timeIntervalSince1970)).ahputheme"
-        : url.lastPathComponent
-      let dest = dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970 * 1000))_\(safeName)")
-      if fm.fileExists(atPath: dest.path) {
-        try fm.removeItem(at: dest)
-      }
-      try fm.copyItem(at: url, to: dest)
-      let path = dest.path
-      DispatchQueue.main.async { [weak self] in
-        guard let self = self else { return }
-        self.pendingSkinPath = path
-        self.channel?.invokeMethod("onIncomingSkinFile", arguments: path)
-      }
-      return true
-    } catch {
-      return false
     }
+    return true
   }
 
-  /// 记录并向已挂载的 Flutter 引擎分发路由跳转。
+  /// 记录并向已挂载的 Flutter 引擎分发路由跳转（冷启动前暂存，就绪后单次直发防双触发）。
   func handleIncomingRoute(_ route: String) {
     let trimmed = route.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
-      self.pendingRoute = trimmed
-      self.channel?.invokeMethod("onNavigateRoute", arguments: trimmed)
+      if self.dartConsumedInitial, let ch = self.channel {
+        ch.invokeMethod("onNavigateRoute", arguments: trimmed)
+      } else {
+        self.pendingRoute = trimmed
+      }
     }
   }
 
@@ -138,11 +185,13 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
 
     switch call.method {
     case "consumePendingRoute":
+      dartConsumedInitial = true
       let route = pendingRoute
       pendingRoute = nil
       result(route)
 
     case "consumePendingSkinPath":
+      dartConsumedInitial = true
       let path = pendingSkinPath
       pendingSkinPath = nil
       result(path)
@@ -166,11 +215,13 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       openExternalUrl(urlString: urlStr, result: result)
 
     case "getPlatformInfo":
+      let bid = Bundle.main.bundleIdentifier ?? ""
       result([
         "platform": "ios",
         "osVersion": UIDevice.current.systemVersion,
         "model": UIDevice.current.model,
-        "bundleId": Bundle.main.bundleIdentifier ?? "",
+        "packageName": bid,
+        "bundleId": bid,
         "widgetStore": AhpuSharedStore.diagnosticInfo(),
       ])
 
@@ -208,18 +259,24 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       result(["ok": false, "unsupported": true])
 
     case "getLiveUpdateCapability":
-      IosLiveActivityController.shared.getCapability { cap in
-        result(cap)
+      Task { @MainActor in
+        IosLiveActivityController.shared.getCapability { cap in
+          result(cap)
+        }
       }
 
     case "getLiveUpdateStatus":
-      IosLiveActivityController.shared.getStatus { status in
-        result(status)
+      Task { @MainActor in
+        IosLiveActivityController.shared.getStatus { status in
+          result(status)
+        }
       }
 
     case "restoreLiveUpdate":
-      IosLiveActivityController.shared.restoreAndSync { status in
-        result(status)
+      Task { @MainActor in
+        IosLiveActivityController.shared.restoreAndSync { status in
+          result(status)
+        }
       }
 
     case "openLiveUpdateSettings":
@@ -228,19 +285,24 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
     case "previewLiveUpdate":
       let scenario = (args?["scenario"] as? String) ?? "class_upcoming"
       let useReal = (args?["useRealSchedule"] as? Bool) ?? false
-      IosLiveActivityController.shared.preview(scenario: scenario, useRealSchedule: useReal) { ok in
-        result(ok)
+      Task { @MainActor in
+        IosLiveActivityController.shared.preview(scenario: scenario, useRealSchedule: useReal) { ok in
+          result(ok)
+        }
       }
 
     case "syncWidgets":
       let payloadJson = (args?["payloadJson"] as? String) ?? ""
       if !payloadJson.isEmpty {
-        AhpuSharedStore.savePayload(payloadJson)
-        WidgetCenter.shared.reloadTimelines(ofKind: "AhpuTimetableWidget")
-        WidgetCenter.shared.reloadTimelines(ofKind: "AhpuWeekTimetableWidget")
-        WidgetCenter.shared.reloadAllTimelines()
-        IosLiveActivityController.shared.syncFromPayload(payloadJson)
-        result(true)
+        widgetSyncQueue.async {
+          AhpuSharedStore.savePayload(payloadJson)
+          WidgetCenter.shared.reloadTimelines(ofKind: "AhpuTimetableWidget")
+          WidgetCenter.shared.reloadTimelines(ofKind: "AhpuWeekTimetableWidget")
+          Task { @MainActor in
+            IosLiveActivityController.shared.syncFromPayload(payloadJson)
+            result(true)
+          }
+        }
       } else {
         result(false)
       }
@@ -278,7 +340,9 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
         var valueMap: [String: String] = [:]
 
         func collect(_ cookies: [HTTPCookie]) {
-          for cookie in cookies {
+          // 按 path 长度升序插入，使更具体的长路径 Cookie 按 RFC 6265 优先覆盖短路径
+          let sorted = cookies.sorted { $0.path.count < $1.path.count }
+          for cookie in sorted {
             if let exp = cookie.expiresDate, exp <= now { continue }
             if cookie.isSecure && !isHttps { continue }
             if !Self.cookieDomainMatches(cookieDomain: cookie.domain, requestHost: host) { continue }
@@ -413,7 +477,9 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
 
   private func openExternalUrl(urlString: String, result: @escaping FlutterResult) {
     let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let url = URL(string: trimmed) else {
+    guard let url = URL(string: trimmed),
+          let scheme = url.scheme?.lowercased(),
+          ["https", "http", "mqqapi", "mqqopensdkapi", "altstore", "sidestore"].contains(scheme) else {
       result(false)
       return
     }
@@ -451,6 +517,12 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       if let httpEnable = raw[kCFNetworkProxiesHTTPEnable as String] as? Int, httpEnable == 1 {
         host = (raw[kCFNetworkProxiesHTTPProxy as String] as? String) ?? ""
         port = (raw[kCFNetworkProxiesHTTPPort as String] as? Int) ?? 0
+      } else if let httpsEnable = raw["HTTPSEnable"] as? Int, httpsEnable == 1 {
+        host = (raw["HTTPSProxy"] as? String) ?? ""
+        port = (raw["HTTPSPort"] as? Int) ?? 0
+      }
+      if host.lowercased() == "localhost" {
+        host = "127.0.0.1"
       }
     }
 
@@ -463,8 +535,7 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
   }
 
   private func hasActiveTunnelInterface() -> Bool {
-    // 读取 CFNetworkCopySystemProxySettings()["__SCOPED__"] 区分真实活跃 VPN 隧道与系统常驻 utun0/1/2
-    // （避免 iCloud 私密中继 / Wi-Fi 通话 / 接力导致无 VPN 时恒报 hasVpn = true）。
+    // 读取 CFNetworkCopySystemProxySettings()["__SCOPED__"] 区分真实活跃 VPN 隧道与系统常驻 utun/运营商 Wi-Fi 通话 ipsec0
     guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
           let scoped = settings["__SCOPED__"] as? [String: Any] else {
       return false
@@ -474,7 +545,6 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       if lower.contains("tap")
           || lower.contains("tun")
           || lower.contains("ppp")
-          || lower.contains("ipsec")
           || lower.contains("utun") {
         return true
       }
@@ -482,19 +552,71 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
     return false
   }
 
+  private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+      _ session: URLSession,
+      task: URLSessionTask,
+      willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest,
+      completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+      guard let nextUrl = request.url,
+            let nextScheme = nextUrl.scheme?.lowercased(),
+            nextScheme == "https" || nextScheme == "http" else {
+        completionHandler(nil)
+        return
+      }
+      // 阻止 HTTPS -> HTTP 协议降级重定向
+      let origScheme = task.originalRequest?.url?.scheme?.lowercased() ?? ""
+      if origScheme == "https" && nextScheme == "http" {
+        completionHandler(nil)
+        return
+      }
+      var sanitized = request
+      let origHost = response.url?.host?.lowercased() ?? ""
+      let nextHost = nextUrl.host?.lowercased() ?? ""
+      if !origHost.isEmpty && origHost != nextHost {
+        sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+        sanitized.setValue(nil, forHTTPHeaderField: "Cookie")
+      }
+      completionHandler(sanitized)
+    }
+  }
+
+  private func isPathInsideAllowedSandboxDirs(_ savePath: String) -> Bool {
+    let fm = FileManager.default
+    let targetPath = URL(fileURLWithPath: savePath).standardizedFileURL.resolvingSymlinksInPath().path
+    let roots = [
+      try? fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false),
+      try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false),
+      fm.temporaryDirectory,
+    ].compactMap { $0?.standardizedFileURL.resolvingSymlinksInPath().path }
+    return roots.contains { root in
+      targetPath.hasPrefix(root + "/")
+    }
+  }
+
   private func nativeHttpGet(args: [String: Any], result: @escaping FlutterResult) {
-    guard let urlStr = args["url"] as? String, let url = URL(string: urlStr) else {
+    guard let urlStr = args["url"] as? String,
+          let url = URL(string: urlStr),
+          let scheme = url.scheme?.lowercased(),
+          scheme == "https" || scheme == "http" else {
       result(["statusCode": 0, "body": "", "error": "invalid_url", "route": "ios_urlsession", "elapsedMs": 0])
       return
     }
     let timeoutMs = (args["timeoutMs"] as? NSNumber)?.doubleValue ?? 6000.0
-    let timeoutSec = max(2.0, timeoutMs / 1000.0)
+    let timeoutSec = min(25.0, max(2.0, timeoutMs / 1000.0))
     let headers = (args["headers"] as? [String: String]) ?? [:]
+    let proxyMode = ((args["proxyMode"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = timeoutSec
     config.timeoutIntervalForResource = timeoutSec * 1.5
-    let session = URLSession(configuration: config)
+    if proxyMode == "direct" {
+      config.connectionProxyDictionary = [:]
+    }
+    let redirectDelegate = SafeRedirectDelegate()
+    let session = URLSession(configuration: config, delegate: redirectDelegate, delegateQueue: nil)
 
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSec)
     request.httpMethod = "GET"
@@ -512,7 +634,19 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
             "statusCode": 0,
             "body": "",
             "error": error.localizedDescription,
-            "route": "ios_urlsession",
+            "route": proxyMode == "direct" ? "ios_direct" : "ios_urlsession",
+            "elapsedMs": elapsedMs,
+          ])
+        }
+        return
+      }
+      if let data = data, data.count > Self.maxHttpBodyBytes {
+        DispatchQueue.main.async {
+          result([
+            "statusCode": 0,
+            "body": "",
+            "error": "response_too_large",
+            "route": proxyMode == "direct" ? "ios_direct" : "ios_urlsession",
             "elapsedMs": elapsedMs,
           ])
         }
@@ -532,7 +666,7 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
           "statusCode": status,
           "body": body,
           "finalUrl": finalUrl,
-          "route": "ios_urlsession",
+          "route": proxyMode == "direct" ? "ios_direct" : "ios_urlsession",
           "elapsedMs": elapsedMs,
         ])
       }
@@ -543,19 +677,23 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
   private func nativeDownloadFile(args: [String: Any], result: @escaping FlutterResult) {
     guard let urlStr = args["url"] as? String,
           let url = URL(string: urlStr),
+          let scheme = url.scheme?.lowercased(),
+          scheme == "https" || scheme == "http",
           let savePath = args["savePath"] as? String,
-          !savePath.isEmpty else {
+          !savePath.isEmpty,
+          isPathInsideAllowedSandboxDirs(savePath) else {
       result(["ok": false, "bytes": 0, "route": "ios_urlsession", "error": "invalid_args"])
       return
     }
     let timeoutMs = (args["timeoutMs"] as? NSNumber)?.doubleValue ?? 120000.0
-    let timeoutSec = max(10.0, timeoutMs / 1000.0)
+    let timeoutSec = min(300.0, max(5.0, timeoutMs / 1000.0))
     let headers = (args["headers"] as? [String: String]) ?? [:]
 
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = min(timeoutSec, 30.0)
     config.timeoutIntervalForResource = timeoutSec
-    let session = URLSession(configuration: config)
+    let redirectDelegate = SafeRedirectDelegate()
+    let session = URLSession(configuration: config, delegate: redirectDelegate, delegateQueue: nil)
 
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSec)
     request.httpMethod = "GET"
@@ -585,6 +723,15 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
       }
       do {
         let fm = FileManager.default
+        let tempAttrs = try fm.attributesOfItem(atPath: tempUrl.path)
+        let tempSize = (tempAttrs[.size] as? NSNumber)?.int64Value ?? 0
+        guard tempSize <= Self.maxDownloadBytes else {
+          try? fm.removeItem(at: tempUrl)
+          DispatchQueue.main.async {
+            result(["ok": false, "bytes": 0, "route": "ios_urlsession", "error": "file_too_large"])
+          }
+          return
+        }
         let destUrl = URL(fileURLWithPath: savePath)
         let parent = destUrl.deletingLastPathComponent()
         if !fm.fileExists(atPath: parent.path) {
@@ -646,10 +793,23 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
     let rawAlarms = (root["alarms"] as? [[String: Any]]) ?? []
     let center = UNUserNotificationCenter.current()
 
-    center.getPendingNotificationRequests { requests in
-      let oldIds = requests.map(\.identifier).filter { $0.hasPrefix(Self.reminderPrefix) }
-      if !oldIds.isEmpty {
-        center.removePendingNotificationRequests(withIdentifiers: oldIds)
+    reminderSyncQueue.async { [weak self] in
+      guard let self = self else { return }
+      self.reminderSyncGen += 1
+      let myGen = self.reminderSyncGen
+      let sem = DispatchSemaphore(value: 0)
+      var pendingIds: [String] = []
+      center.getPendingNotificationRequests { requests in
+        pendingIds = requests.map(\.identifier).filter { $0.hasPrefix(Self.reminderPrefix) }
+        sem.signal()
+      }
+      sem.wait()
+      guard myGen == self.reminderSyncGen else {
+        DispatchQueue.main.async { result(true) }
+        return
+      }
+      if !pendingIds.isEmpty {
+        center.removePendingNotificationRequests(withIdentifiers: pendingIds)
       }
 
       guard enabled else {
@@ -700,7 +860,8 @@ final class IosNativeBridge: NSObject, UNUserNotificationCenterDelegate {
         center.add(req) { _ in group.leave() }
       }
 
-      group.notify(queue: .main) {
+      group.wait()
+      DispatchQueue.main.async {
         result(true)
       }
     }

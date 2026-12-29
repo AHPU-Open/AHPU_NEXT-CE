@@ -160,7 +160,8 @@ class _GpaSimulatorPageState extends State<GpaSimulatorPage> {
                             courseName: course.isVirtual ? name : c.courseName,
                             score: score,
                             credit: credit,
-                            clearOriginalGradePoint: true,
+                            clearOriginalGradePoint:
+                                (score - course.score).abs() > 1e-6,
                           )
                         else
                           c,

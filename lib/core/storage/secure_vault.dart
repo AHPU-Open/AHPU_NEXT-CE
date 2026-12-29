@@ -71,6 +71,7 @@ class SecureVault {
 
   final SecureStorageBackend _backend;
   final Map<String, String> _mirror = <String, String>{};
+  final Map<String, int> _keyGen = <String, int>{};
   final Set<String> _mutatedDuringWarmUp = <String>{};
   Future<void>? _warmUpInflight;
   bool _warmedUp = false;
@@ -108,11 +109,15 @@ class SecureVault {
   /// 同步读取内存镜像（预热后可用）。
   String? readSync(String key) => _mirror[key];
 
-  /// 读取指定安全键值。
+  /// 读取指定安全键值（通过写入代数隔离并发写删，防慢读复活已删除凭据）。
   Future<String?> read(String key) async {
     if (_mirror.containsKey(key)) return _mirror[key];
+    final int genBefore = _keyGen[key] ?? 0;
     try {
       final String? value = await _backend.read(key);
+      if ((_keyGen[key] ?? 0) != genBefore) {
+        return _mirror[key];
+      }
       if (value != null) {
         _mirror[key] = value;
       }
@@ -130,6 +135,7 @@ class SecureVault {
 
   /// 写入安全键值并更新内存镜像。
   Future<void> write(String key, String value) async {
+    _keyGen[key] = (_keyGen[key] ?? 0) + 1;
     if (_warmUpInflight != null) _mutatedDuringWarmUp.add(key);
     _mirror[key] = value;
     try {
@@ -146,6 +152,7 @@ class SecureVault {
 
   /// 删除指定安全键值。
   Future<void> delete(String key) async {
+    _keyGen[key] = (_keyGen[key] ?? 0) + 1;
     if (_warmUpInflight != null) _mutatedDuringWarmUp.add(key);
     _mirror.remove(key);
     try {

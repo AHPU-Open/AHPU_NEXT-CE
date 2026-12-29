@@ -500,6 +500,8 @@ class _PortalBindPageState extends State<PortalBindPage> {
           bool loadingToken = false;
           return StatefulBuilder(
             builder: (BuildContext ctx, StateSetter setSheetState) {
+              final Color qrBg = p.isDark ? p.textPrimary : p.surfaceCard;
+              final Color qrFg = p.isDark ? p.surfacePage : p.textPrimary;
               return Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                 child: Column(
@@ -508,7 +510,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: p.surfaceCard,
+                        color: qrBg,
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(color: p.divider),
                       ),
@@ -523,14 +525,14 @@ class _PortalBindPageState extends State<PortalBindPage> {
                           : QrImageView(
                               data: token,
                               size: 196,
-                              backgroundColor: p.surfaceCard,
+                              backgroundColor: qrBg,
                               eyeStyle: QrEyeStyle(
                                 eyeShape: QrEyeShape.square,
-                                color: p.textPrimary,
+                                color: qrFg,
                               ),
                               dataModuleStyle: QrDataModuleStyle(
                                 dataModuleShape: QrDataModuleShape.square,
-                                color: p.textPrimary,
+                                color: qrFg,
                               ),
                             ),
                     ),
@@ -662,6 +664,9 @@ class _PortalBindPageState extends State<PortalBindPage> {
                       } on CampusException catch (e) {
                         if (!mounted) return;
                         setState(() => _error = e.message);
+                      } catch (e) {
+                        if (!mounted) return;
+                        setState(() => _error = '通行密钥格式无效或导入失败，请核对后重试');
                       } finally {
                         if (mounted) setState(() => _submitting = false);
                       }

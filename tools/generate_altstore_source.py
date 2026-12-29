@@ -282,7 +282,8 @@ def main() -> int:
     min_os = str(info.get("MinimumOSVersion") or "15.0").strip()
 
     tag_ver = args.tag.lstrip("vV")
-    if not args.allow_tag_mismatch and version != tag_ver:
+    tag_core = tag_ver.split("-", 1)[0]
+    if not args.allow_tag_mismatch and version != tag_ver and version != tag_core:
         print(
             f"ERROR: Info.plist CFBundleShortVersionString ({version}) != tag ({tag_ver}). "
             "Sync pubspec.yaml before tagging!",
@@ -331,6 +332,8 @@ def main() -> int:
         developer_name=args.developer,
     )
 
+    args.out_direct.parent.mkdir(parents=True, exist_ok=True)
+    args.out_cn.parent.mkdir(parents=True, exist_ok=True)
     args.out_direct.write_text(json.dumps(direct_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     args.out_cn.write_text(json.dumps(cn_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

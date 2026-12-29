@@ -99,12 +99,15 @@ class _AcademicPageState extends State<AcademicPage> {
             onPressed: _openGpaSimulator,
             icon: const Icon(Icons.calculate_rounded),
           ),
-          IconButton(
-            tooltip: '刷新学业数据',
-            onPressed: widget.controller.loading
-                ? null
-                : widget.controller.refresh,
-            icon: const Icon(Icons.refresh_rounded),
+          ListenableBuilder(
+            listenable: widget.controller,
+            builder: (BuildContext context, _) => IconButton(
+              tooltip: '刷新学业数据',
+              onPressed: widget.controller.loading
+                  ? null
+                  : widget.controller.refresh,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           ),
         ],
       ),
@@ -483,12 +486,15 @@ class _ScoresPageState extends State<ScoresPage> {
               ),
             ),
           ),
-          IconButton(
-            tooltip: '刷新成绩',
-            onPressed: widget.controller.loading
-                ? null
-                : widget.controller.refresh,
-            icon: const Icon(Icons.refresh_rounded),
+          ListenableBuilder(
+            listenable: widget.controller,
+            builder: (BuildContext context, _) => IconButton(
+              tooltip: '刷新成绩',
+              onPressed: widget.controller.loading
+                  ? null
+                  : widget.controller.refresh,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           ),
         ],
       ),

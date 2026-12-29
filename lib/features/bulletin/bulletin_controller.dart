@@ -123,20 +123,31 @@ class BulletinController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final List<BulletinItem> merged = <BulletinItem>[];
-      for (final BulletinSource src in BulletinSource.values) {
-        try {
-          final Response<dynamic> res = await _pool.publicDio.get<dynamic>(
-            src.entryUri.toString(),
-            options: Options(responseType: ResponseType.plain),
-          );
-          merged.addAll(
-            parseWebplusListHtml('${res.data ?? ''}', baseUri: src.entryUri, source: src),
-          );
-        } catch (e) {
-          _log.warning('bulletin.source_failed', fields: <String, Object?>{'source': src.id}, error: e);
-        }
-      }
+      final List<List<BulletinItem>> batches = await Future.wait<List<BulletinItem>>(
+        BulletinSource.values.map((BulletinSource src) async {
+          try {
+            final Response<dynamic> res = await _pool.publicDio.get<dynamic>(
+              src.entryUri.toString(),
+              options: Options(responseType: ResponseType.plain),
+            );
+            return parseWebplusListHtml(
+              '${res.data ?? ''}',
+              baseUri: src.entryUri,
+              source: src,
+            );
+          } catch (e) {
+            _log.warning(
+              'bulletin.source_failed',
+              fields: <String, Object?>{'source': src.id},
+              error: e,
+            );
+            return const <BulletinItem>[];
+          }
+        }),
+      );
+      final List<BulletinItem> merged = <BulletinItem>[
+        for (final List<BulletinItem> list in batches) ...list,
+      ];
 
       if (merged.isEmpty) {
         _error = '未能加载官网公告，请检查网络后重试';
@@ -182,9 +193,20 @@ class BulletinController extends ChangeNotifier {
       final String url = resolved.toString();
       if (!seenUrls.add(url)) continue;
 
-      final int endWindow = (m.end + 220).clamp(0, html.length);
-      final String nearby = html.substring(m.start, endWindow);
-      final String date = dateRe.firstMatch(nearby)?.group(1) ?? '';
+      // 优先在当前 <li> / <tr> 边界内搜索日期，避免跨条目误捕获下一条公告的日期
+      final int liClose = html.indexOf('</li>', m.end);
+      final int trClose = html.indexOf('</tr>', m.end);
+      int endBound = (m.end + 180).clamp(0, html.length);
+      if (liClose > m.end && liClose < endBound) endBound = liClose;
+      if (trClose > m.end && trClose < endBound) endBound = trClose;
+      final String nearby = html.substring(m.start, endBound);
+      String date = dateRe.firstMatch(nearby)?.group(1) ?? '';
+      if (date.isEmpty) {
+        final RegExpMatch? urlDate = RegExp(r'/(20\d{2})/(\d{2})(\d{2})/').firstMatch(url);
+        if (urlDate != null) {
+          date = '${urlDate.group(1)}-${urlDate.group(2)}-${urlDate.group(3)}';
+        }
+      }
 
       out.add(
         BulletinItem(

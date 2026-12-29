@@ -124,6 +124,35 @@ class SecondClassController extends ChangeNotifier {
   String? get mineError => _mineError;
   String? get error => _error;
 
+  /// 清空当前绑定用户的二课学分总览、活动与钉选日程缓存（保留预警配置与课表联动开关）。
+  Future<void> clearUserData() async {
+    _overview = null;
+    _squareActivities = <SecondClassActivity>[];
+    _myActivities = <SecondClassActivity>[];
+    _topics = <SecondClassTopic>[];
+    _approvals = <SecondClassApproval>[];
+    _pinnedEvents = <SecondClassSchedulePin>[];
+    _squarePage = 0;
+    _hasMoreSquare = true;
+    _myPage = 0;
+    _hasMoreMine = false;
+    _mineReqSeq++;
+    _approvalsReqSeq++;
+    _overviewError = null;
+    _squareError = null;
+    _mineError = null;
+    _error = null;
+    _latestBroadcastActivities = <SecondClassActivity>[];
+    _pendingFallbackBroadcast = const <SecondClassActivity>[];
+    _broadcastState = const SecondClassBroadcastState();
+    notifyListeners();
+    await Future.wait<void>(<Future<void>>[
+      _cache.remove('second_class', 'overview'),
+      _cache.remove('second_class', 'pinned_events'),
+      _cache.remove('second_class', 'broadcast_state'),
+    ]);
+  }
+
   /// 从热缓存同步预热学分总览、预警配置与已钉选课表的二课日程。
   void hydrateSync() {
     final Object? rawOv = _cache.getSync<Object>('second_class', 'overview');
@@ -894,19 +923,9 @@ class SecondClassController extends ChangeNotifier {
           return a;
         })
         .toList(growable: false);
-    final List<SecondClassActivity> nextBroadcast = _latestBroadcastActivities
-        .map((SecondClassActivity a) {
-          if (a.id == updated.id) {
-            changed = true;
-            return updated;
-          }
-          return a;
-        })
-        .toList(growable: false);
     if (changed) {
       _squareActivities = nextSquare;
       _myActivities = nextMine;
-      _latestBroadcastActivities = nextBroadcast;
       notifyListeners();
     }
   }
@@ -1118,10 +1137,49 @@ class SecondClassController extends ChangeNotifier {
     }
 
     if (channel == SecondClassChannel.eligible) {
-      final List<SecondClassActivity> eligible = await _fetchEligibleActivities(
-        maxEnrollingPages: 4,
-        minFallbackCount: 6,
-      );
+      // 学校服务端 ActivityForStu?type=3 恒返回空数组，改为拉取「正在报名(type=2)」
+      // 多页结果并按服务端为当前账号计算的 show=1 资格标志与名额状态精确筛选。
+      final String edt = _formatEdt(DateTime.now());
+      final List<SecondClassActivity> eligible = <SecondClassActivity>[];
+      final Set<String> seen = <String>{};
+      for (int pIdx = 0; pIdx < 4; pIdx++) {
+        final Object? pageRaw = await _send(
+          path: '/wxController/ActivityForStu',
+          method: 'GET',
+          query: <String, String>{
+            'pageIndex': '$pIdx',
+            'type': SecondClassChannel.enrolling.typeCode,
+            'hdxs': '20',
+            'edt': edt,
+          },
+          userIdParam: 'userId',
+        );
+        final List<SecondClassActivity> batch = parseActivityList(pageRaw);
+        for (final SecondClassActivity a in batch) {
+          if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt()) {
+            eligible.add(a);
+          }
+        }
+        if (batch.length < 20 || eligible.length >= 20) break;
+      }
+      if (eligible.length < 6) {
+        final Object? latestRaw = await _send(
+          path: '/wxController/ActivityForStu',
+          method: 'GET',
+          query: const <String, String>{
+            'pageIndex': '0',
+            'type': '0',
+            'hdxs': '20',
+            'edt': '',
+          },
+          userIdParam: 'userId',
+        );
+        for (final SecondClassActivity a in parseActivityList(latestRaw)) {
+          if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt()) {
+            eligible.add(a);
+          }
+        }
+      }
       return (items: eligible, hasMore: false, nextPage: 1);
     }
 
@@ -1136,59 +1194,6 @@ class SecondClassController extends ChangeNotifier {
       hasMore: list.length >= 10,
       nextPage: pageIndex + 1,
     );
-  }
-
-  /// 拉取符合当前账号资格且未满员/未截止的可报名活动（供广场「可报名」与主动播报复用）。
-  Future<List<SecondClassActivity>> _fetchEligibleActivities({
-    int maxEnrollingPages = 4,
-    int minFallbackCount = 6,
-    DateTime? now,
-  }) async {
-    final DateTime clock = now ?? DateTime.now();
-    // 学校服务端 ActivityForStu?type=3 恒返回空数组，改为拉取「正在报名(type=2)」
-    // 多页结果并按服务端为当前账号计算的 show=1 资格标志与名额状态精确筛选。
-    final String edt = _formatEdt(clock);
-    final List<SecondClassActivity> eligible = <SecondClassActivity>[];
-    final Set<String> seen = <String>{};
-    for (int pIdx = 0; pIdx < maxEnrollingPages; pIdx++) {
-      final Object? pageRaw = await _send(
-        path: '/wxController/ActivityForStu',
-        method: 'GET',
-        query: <String, String>{
-          'pageIndex': '$pIdx',
-          'type': SecondClassChannel.enrolling.typeCode,
-          'hdxs': '20',
-          'edt': edt,
-        },
-        userIdParam: 'userId',
-      );
-      final List<SecondClassActivity> batch = parseActivityList(pageRaw);
-      for (final SecondClassActivity a in batch) {
-        if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt(clock)) {
-          eligible.add(a);
-        }
-      }
-      if (batch.length < 20 || eligible.length >= 20) break;
-    }
-    if (eligible.length < minFallbackCount) {
-      final Object? latestRaw = await _send(
-        path: '/wxController/ActivityForStu',
-        method: 'GET',
-        query: const <String, String>{
-          'pageIndex': '0',
-          'type': '0',
-          'hdxs': '20',
-          'edt': '',
-        },
-        userIdParam: 'userId',
-      );
-      for (final SecondClassActivity a in parseActivityList(latestRaw)) {
-        if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt(clock)) {
-          eligible.add(a);
-        }
-      }
-    }
-    return eligible;
   }
 
   /// 连续拉取服务端 `searchAcByName` 多页（防止第 1 页全是 2024/2025 旧活动遮蔽 2026 新活动）。

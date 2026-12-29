@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'prism_palette.dart';
@@ -27,6 +28,18 @@ class PrismShadowLayer {
     final double raw = (cssBlur / 2.0 - 0.5) / 0.57735;
     return raw > 0.25 ? raw : 0.25;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PrismShadowLayer &&
+          offset == other.offset &&
+          cssBlur == other.cssBlur &&
+          color == other.color &&
+          spread == other.spread;
+
+  @override
+  int get hashCode => Object.hash(offset, cssBlur, color, spread);
 }
 
 /// 预设阴影层级。
@@ -163,6 +176,6 @@ class _HollowSuperellipseShadowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_HollowSuperellipseShadowPainter oldDelegate) {
-    return oldDelegate.radius != radius || oldDelegate.layers != layers;
+    return oldDelegate.radius != radius || !listEquals(oldDelegate.layers, layers);
   }
 }

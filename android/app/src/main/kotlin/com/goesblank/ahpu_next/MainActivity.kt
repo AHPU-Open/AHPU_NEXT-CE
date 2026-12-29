@@ -45,6 +45,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -93,13 +95,18 @@ class MainActivity : FlutterActivity() {
     private var pendingNotifPermissionResult: MethodChannel.Result? = null
     private var pendingPickFileResult: MethodChannel.Result? = null
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val widgetSyncMutex = Mutex()
 
     override fun onDestroy() {
+        pendingNotifPermissionResult?.let { runCatching { it.success(false) } }
+        pendingNotifPermissionResult = null
+        pendingPickFileResult?.let {
+            runCatching { it.success(mapOf("ok" to false, "cancelled" to true)) }
+        }
+        pendingPickFileResult = null
         ioScope.cancel()
         nativeChannel?.setMethodCallHandler(null)
         nativeChannel = null
-        pendingNotifPermissionResult = null
-        pendingPickFileResult = null
         super.onDestroy()
     }
 
@@ -288,8 +295,10 @@ class MainActivity : FlutterActivity() {
                     }
                     "getPlatformInfo" -> result.success(
                         mapOf(
+                            "platform" to "android",
                             "sdkInt" to Build.VERSION.SDK_INT,
                             "packageName" to applicationContext.packageName,
+                            "bundleId" to applicationContext.packageName,
                         ),
                     )
                     "syncWidgets" -> {
@@ -299,8 +308,15 @@ class MainActivity : FlutterActivity() {
                         } else {
                             val appCtx = applicationContext
                             ioScope.launch {
-                                WidgetStore.save(appCtx, payloadJson)
-                                val parsed = WidgetStore.load(appCtx)
+                                val parsed = widgetSyncMutex.withLock {
+                                    WidgetStore.save(appCtx, payloadJson)
+                                    WidgetStore.load(appCtx)
+                                }
+                                withContext(Dispatchers.Main) {
+                                    if (!isFinishing && !isDestroyed) {
+                                        runCatching { result.success(true) }
+                                    }
+                                }
                                 WidgetRefreshScheduler.scheduleNextRefresh(appCtx, parsed)
                                 LiveActivityController.sync(appCtx, parsed)
                                 forceRefreshWidget(TimetableWidget2x2())
@@ -308,7 +324,6 @@ class MainActivity : FlutterActivity() {
                                 forceRefreshWidget(TimetableWidget4x4())
                                 forceRefreshWidget(TimetableWidget4x6())
                             }
-                            result.success(true)
                         }
                     }
                     "getSystemProxy" -> {
@@ -381,14 +396,56 @@ class MainActivity : FlutterActivity() {
                         if (url.isNullOrBlank()) {
                             result.success("")
                         } else {
-                            val cm = CookieManager.getInstance()
-                            cm.flush()
-                            result.success(cm.getCookie(url) ?: "")
+                            val raw = runCatching {
+                                CookieManager.getInstance().getCookie(url) ?: ""
+                            }.getOrDefault("")
+                            result.success(raw)
                         }
                     }
                     "flushWebViewCookies" -> {
-                        CookieManager.getInstance().flush()
-                        result.success(true)
+                        val ok = runCatching {
+                            CookieManager.getInstance().flush()
+                            true
+                        }.getOrDefault(false)
+                        result.success(ok)
+                    }
+                    "setWebViewCookies" -> {
+                        val url = call.argument<String>("url").orEmpty().trim()
+                        val rawCookies = call.argument<List<*>>("cookies")
+                        if (url.isEmpty() || rawCookies.isNullOrEmpty()) {
+                            result.success(false)
+                        } else {
+                            val ok = runCatching {
+                                val cm = CookieManager.getInstance()
+                                for (item in rawCookies) {
+                                    val m = item as? Map<*, *> ?: continue
+                                    val name = m["name"]?.toString()?.trim().orEmpty()
+                                    val value = m["value"]?.toString() ?: ""
+                                    if (name.isEmpty()) continue
+                                    val parts = ArrayList<String>(5)
+                                    parts.add("$name=$value")
+                                    val domain = m["domain"]?.toString()?.trim().orEmpty()
+                                    if (domain.isNotEmpty()) parts.add("Domain=$domain")
+                                    val path = m["path"]?.toString()?.trim().orEmpty()
+                                    parts.add("Path=${if (path.isNotEmpty()) path else "/"}")
+                                    if (m["secure"] == true) parts.add("Secure")
+                                    if (m["httpOnly"] == true) parts.add("HttpOnly")
+                                    cm.setCookie(url, parts.joinToString("; "))
+                                }
+                                cm.flush()
+                                true
+                            }.getOrDefault(false)
+                            result.success(ok)
+                        }
+                    }
+                    "clearWebViewCookies" -> {
+                        val ok = runCatching {
+                            val cm = CookieManager.getInstance()
+                            cm.removeAllCookies(null)
+                            cm.flush()
+                            true
+                        }.getOrDefault(false)
+                        result.success(ok)
                     }
                     "pinWidget" -> {
                         val size = call.argument<String>("size") ?: "4x2"
@@ -756,11 +813,18 @@ class MainActivity : FlutterActivity() {
         )
         for ((key, className) in ICON_ALIASES) {
             if (key == targetKey) continue
-            pm.setComponentEnabledSetting(
-                ComponentName(pkg, className),
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP,
-            )
+            val comp = ComponentName(pkg, className)
+            val curState = runCatching { pm.getComponentEnabledSetting(comp) }
+                .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+            val needsDisable = curState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (key == "default" && curState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+            if (needsDisable) {
+                pm.setComponentEnabledSetting(
+                    comp,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
         }
     }
 
@@ -889,8 +953,10 @@ class MainActivity : FlutterActivity() {
         if (primary["error"] == null && primaryStatus in 200..299) {
             return primary
         }
-        // 若系统代理存在且默认路由失败（如 VPN 挂起/无效 setHttpProxy），回退 Proxy.NO_PROXY 走系统默认路由/TUN
-        if (hasExplicitProxy || proxyInfo["hasVpn"] == true) {
+        // 仅在网络/代理异常或代理网关错误（407/502/503/504）时回退直连，保留合法的 403/404/429 等业务状态码
+        val isProxyFailure = primary["error"] != null ||
+            primaryStatus == 407 || primaryStatus == 502 || primaryStatus == 503 || primaryStatus == 504
+        if (isProxyFailure && (hasExplicitProxy || proxyInfo["hasVpn"] == true)) {
             val fallbackTimeout = (timeoutMs - 1000).coerceIn(2500, 5000)
             val fallback = executeNativeHttpGet(
                 urlString = urlString,

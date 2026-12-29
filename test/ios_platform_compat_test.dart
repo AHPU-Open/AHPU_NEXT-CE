@@ -4,16 +4,21 @@ import 'dart:io';
 import 'package:ahpu_next/app/widget_sync.dart';
 import 'package:ahpu_next/app/widgets/update_dialog.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
+import 'package:ahpu_next/core/auth/auth_exceptions.dart';
 import 'package:ahpu_next/core/auth/wisedu_crypto.dart';
+import 'package:ahpu_next/core/calendar/ahpu_calendar.dart';
 import 'package:ahpu_next/core/config/app_meta.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
 import 'package:ahpu_next/core/design/prism.dart';
+import 'package:ahpu_next/core/logging/app_log.dart';
 import 'package:ahpu_next/core/native/platform_helpers.dart';
 import 'package:ahpu_next/core/net/campus_net.dart';
 import 'package:ahpu_next/core/net/http_pool.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
 import 'package:ahpu_next/core/update/app_update_service.dart';
+import 'package:ahpu_next/features/academic/academic_controller.dart';
+import 'package:ahpu_next/features/academic/academic_models.dart';
 import 'package:ahpu_next/features/services/campus_webview_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_models.dart';
@@ -111,34 +116,178 @@ void main() {
       );
     });
 
-    test('extracts .ipa asset from GitHub Release JSON alongside .apk', () {
-      final AppReleaseInfo? info = AppReleaseInfo.fromGitHubReleaseJson(
+    test('extracts Full .ipa over Lite .ipa in either asset order and falls back to default mirrors', () {
+      final List<Map<String, Object?>> assetsFullFirst = <Map<String, Object?>>[
         <String, Object?>{
-          'tag_name': 'v0.3.0',
-          'name': 'v0.3.0',
-          'body': 'Release notes',
-          'html_url': '$kRepoUrl/releases/tag/v0.3.0',
-          'assets': <Map<String, Object?>>[
-            <String, Object?>{
-              'name': 'app-release.apk',
-              'browser_download_url':
-                  '$kRepoUrl/releases/download/v0.3.0/app-release.apk',
-              'size': 36000000,
-            },
-            <String, Object?>{
-              'name': 'ahpu-next-ios-unsigned.ipa',
-              'browser_download_url':
-                  '$kRepoUrl/releases/download/v0.3.0/ahpu-next-ios-unsigned.ipa',
-              'size': 22000000,
-            },
-          ],
+          'name': 'app-release.apk',
+          'browser_download_url':
+              '$kRepoUrl/releases/download/v0.3.0/app-release.apk',
+          'size': 36000000,
         },
-      );
+        <String, Object?>{
+          'name': 'ahpu-next-ios-unsigned.ipa',
+          'browser_download_url':
+              '$kRepoUrl/releases/download/v0.3.0/ahpu-next-ios-unsigned.ipa',
+          'size': 22000000,
+        },
+        <String, Object?>{
+          'name': 'ahpu-next-ios-lite-unsigned.ipa',
+          'browser_download_url':
+              '$kRepoUrl/releases/download/v0.3.0/ahpu-next-ios-lite-unsigned.ipa',
+          'size': 16000000,
+        },
+      ];
+      for (final List<Map<String, Object?>> assets in <List<Map<String, Object?>>>[
+        assetsFullFirst,
+        assetsFullFirst.reversed.toList(),
+      ]) {
+        final AppReleaseInfo? info = AppReleaseInfo.fromGitHubReleaseJson(
+          <String, Object?>{
+            'tag_name': 'v0.3.0',
+            'name': 'v0.3.0',
+            'body': 'Release notes',
+            'html_url': '$kRepoUrl/releases/tag/v0.3.0',
+            'assets': assets,
+          },
+        );
+        expect(info, isNotNull);
+        expect(info!.apkUrl, endsWith('app-release.apk'));
+        expect(info.ipaUrl, endsWith('ahpu-next-ios-unsigned.ipa'));
+        expect(info.ipaSizeBytes, 22000000);
+        expect(
+          info.mirroredIpaUrl,
+          startsWith(AppUpdateService.defaultMirrorPrefixes.first),
+        );
+      }
+    });
+  });
 
-      expect(info, isNotNull);
-      expect(info!.apkUrl, endsWith('app-release.apk'));
-      expect(info.ipaUrl, endsWith('ahpu-next-ios-unsigned.ipa'));
-      expect(info.ipaSizeBytes, 22000000);
+  group('Wave 1-4 audit regressions', () {
+    test('kAppVersion stays synced with pubspec.yaml version', () {
+      final String pubspec = File('pubspec.yaml').readAsStringSync();
+      final RegExpMatch? m = RegExp(
+        r'^version:\s*([^+\s]+)',
+        multiLine: true,
+      ).firstMatch(pubspec);
+      expect(m, isNotNull);
+      expect(kAppVersion, m!.group(1));
+    });
+
+    test('AhpuCalendar supports 2026-2027-2 spring semester and future termCode derivation', () {
+      final AhpuSemesterCalendar spring = AhpuCalendar.semesterForDate(
+        DateTime(2027, 2, 22),
+      );
+      expect(spring.termCode, '2026-2027-2');
+      expect(spring.weekOf(DateTime(2027, 2, 22)), 1);
+      expect(spring.statusLabelAt(DateTime(2027, 7, 15)), '暑假中');
+
+      final AhpuSemesterCalendar future = AhpuCalendar.semesterForTermCode(
+        '2027-2028-1',
+      );
+      expect(future.termCode, '2027-2028-1');
+      expect(future.start.weekday, DateTime.monday);
+      expect(future.maxWeeks, 20);
+    });
+
+    test('AHPU 4.0 5-level scores align with official tier midpoints and retakes deduplicate', () {
+      expect(parseScoreNumber('优'), 95.0);
+      expect(parseScoreNumber('良'), 79.0);
+      expect(parseScoreNumber('中'), 70.0);
+      expect(parseScoreNumber('及格'), 61.0);
+      expect(GpaCalculator.gradePointForScore(parseScoreNumber('良')!), 3.0);
+      expect(GpaCalculator.gradePointForScore(parseScoreNumber('中')!), 2.0);
+      expect(GpaCalculator.gradePointForScore(parseScoreNumber('及格')!), 1.0);
+
+      const String retakeHtml = '''
+      <table>
+        <tr><th>学年学期</th><th>课程代码</th><th>课程名称</th><th>学分</th><th>考试性质</th><th>最终成绩</th><th>绩点</th></tr>
+        <tr><td>2026-2027 1</td><td>MATH101</td><td>高等数学</td><td>4</td><td>正考</td><td>45</td><td>0.0</td></tr>
+        <tr><td>2026-2027 1</td><td>MATH101</td><td>高等数学</td><td>4</td><td>补考</td><td>65</td><td>1.3</td></tr>
+      </table>
+      ''';
+      final AcademicSnapshot snap = AcademicController.parseAcademicBundle(
+        planHtml: '',
+        gradeHistoryHtml: retakeHtml,
+      );
+      expect(snap.scores.length, 2);
+      expect(snap.scores[0].stableKey, isNot(snap.scores[1].stableKey));
+      expect(snap.courseCount, 1);
+      expect(snap.passedCount, 1);
+      expect(snap.gradedCredits, '4');
+    });
+
+    test('CAS HTTP 401 with captcha body classifies as captcha_required without locking auth', () async {
+      final CampusNetDetector detector = CampusNetDetector(
+        cache: HotCache.inMemory(),
+        probe: () async => true,
+      );
+      final HttpPool pool = HttpPool.forTesting(
+        detector: detector,
+        campusAdapter: _MockCampusAdapter((RequestOptions opt) async {
+          if (opt.uri.path.contains('/authserver/checkNeedCaptcha.htl')) {
+            return _plainBody('false');
+          }
+          if (opt.method == 'GET') {
+            return _plainBody(
+              '<form id="pwdFromId"><input name="execution" value="e1s1"/>'
+              '<input id="pwdEncryptSalt" value="1234567890abcdef"/></form>',
+            );
+          }
+          return _plainBody(
+            '<div id="msg">验证码错误，请重新输入验证码</div>',
+            statusCode: 401,
+          );
+        }),
+      );
+      final AhpuAuthEngine auth = AhpuAuthEngine(
+        pool: pool,
+        vault: SecureVault.inMemory(),
+      );
+      await expectLater(
+        auth.bindCredentials(studentId: '202512340001', password: 'demo'),
+        throwsA(
+          isA<CampusAuthError>().having(
+            (CampusAuthError e) => e.code,
+            'code',
+            'captcha_required',
+          ),
+        ),
+      );
+      expect(auth.status.value, isNot(AuthStatus.credentialError));
+    });
+
+    test('TimetableController.clearUserData clears snapshot while preserving settings', () async {
+      final HotCache cache = HotCache.inMemory();
+      final TimetableController tt = TimetableController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: cache,
+      );
+      await tt.updateSettings(tt.settings.copyWith(showWeekend: false));
+      await tt.addManualCourse(
+        const CourseItem(
+          id: 'manual_1',
+          name: '测试课程',
+          isManual: true,
+          slots: <CourseSlot>[
+            CourseSlot(dayOfWeek: 1, startNode: 1, endNode: 2, weeks: <int>[1]),
+          ],
+        ),
+      );
+      expect(tt.snapshot, isNotNull);
+      await tt.clearUserData();
+      expect(tt.snapshot, isNull);
+      expect(tt.settings.showWeekend, isFalse);
+    });
+
+    test('DiagnosticRedactor masks 18-digit ID card, email, numeric JSON PII, and MOD_AUTH_CAS', () {
+      const String sample =
+          'id=34020220050101123X email=alice@example.com '
+          '{"xh": 3220701001} MOD_AUTH_CAS=ST-SECRET-99';
+      final String masked = DiagnosticRedactor.redactText(sample);
+      expect(masked.contains('34020220050101123X'), isFalse);
+      expect(masked.contains('alice@example.com'), isFalse);
+      expect(masked.contains('3220701001'), isFalse);
+      expect(masked.contains('ST-SECRET-99'), isFalse);
     });
   });
 

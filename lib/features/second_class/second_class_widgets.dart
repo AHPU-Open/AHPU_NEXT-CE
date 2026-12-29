@@ -631,9 +631,9 @@ class _UtilityTile extends StatelessWidget {
                     ? Text(
                         '$badgeCount',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 9.5,
-                          color: Colors.white,
+                          color: p.onDanger,
                           fontWeight: FontWeight.w700,
                         ),
                       )

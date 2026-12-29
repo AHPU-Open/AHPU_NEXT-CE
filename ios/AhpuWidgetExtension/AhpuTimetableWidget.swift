@@ -212,8 +212,7 @@ struct AhpuTimetableProvider: TimelineProvider {
     let entries = dates.map { d in
       AhpuTimetableEntry(date: d, payload: payload, skinBg: bg, skinSticker: sticker)
     }
-    let nextReload = cal.date(byAdding: .hour, value: 4, to: now) ?? now.addingTimeInterval(14400)
-    completion(Timeline(entries: entries, policy: .after(nextReload)))
+    completion(Timeline(entries: entries, policy: .atEnd))
   }
 
   private func makeEntry(at date: Date) -> AhpuTimetableEntry {
@@ -234,9 +233,9 @@ struct AhpuTimetableWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: kind, provider: AhpuTimetableProvider()) { entry in
       AhpuTimetableWidgetView(entry: entry)
-        .widgetURL(URL(string: "ahpunext://timetable"))
+        .widgetURL(URL(string: "\(AhpuSharedStore.urlScheme)://timetable"))
     }
-    .configurationDisplayName("AHPU Next 课表")
+    .configurationDisplayName("\(AhpuSharedStore.appDisplayName) 课表")
     .description("支持 2×2 双风格、4×2/4×4 焦点时间轴 / 今明双栏 / 极简清单、考试倒计时、校园天气与皮肤壁纸。")
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     .ahpuContentMarginsDisabled()
@@ -537,14 +536,15 @@ private struct AhpuTimetableWidgetView: View {
         weatherTipBanner(tip: state.weatherTip, isSevere: state.weatherIsSevere, theme: theme)
       }
 
-      if !showPreview && !state.activeTodayExams.isEmpty {
-        ForEach(Array(state.activeTodayExams.prefix(isLarge ? 2 : 1).enumerated()), id: \.offset) { _, ex in
+      let displayExams = showPreview ? state.tomorrowExams : state.activeTodayExams
+      if !displayExams.isEmpty {
+        ForEach(Array(displayExams.prefix(isLarge ? 2 : 1).enumerated()), id: \.offset) { _, ex in
           examRow(exam: ex, theme: theme)
         }
       }
 
       if !displayCourses.isEmpty {
-        let cap = max(1, maxRows - (showPreview ? 0 : min(state.activeTodayExams.count, isLarge ? 2 : 1)))
+        let cap = max(1, maxRows - min(displayExams.count, isLarge ? 2 : 1))
         let sliced = Array(displayCourses.prefix(cap))
         VStack(alignment: .leading, spacing: isLarge ? 6 : 5) {
           ForEach(Array(sliced.enumerated()), id: \.offset) { idx, c in
@@ -557,7 +557,7 @@ private struct AhpuTimetableWidgetView: View {
             )
           }
         }
-      } else if state.activeTodayExams.isEmpty {
+      } else if displayExams.isEmpty {
         Spacer(minLength: 4)
         VStack(alignment: .leading, spacing: 3) {
           Text(showPreview ? "明日及近期均无课" : "今日课程已全部结束")

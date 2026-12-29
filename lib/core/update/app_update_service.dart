@@ -72,15 +72,20 @@ class AppReleaseInfo {
 
   String get normalizedSha256 => sha256.trim().toLowerCase();
 
-  /// 返回带国内镜像加速的 IPA 链接（用于 Loopback VPN 下拉取兜底；无镜像时退回直链）。
+  /// 返回带国内镜像加速的 IPA 链接（用于 Loopback VPN 下拉取兜底；无镜像时自动回落内置加速前缀）。
   String get mirroredIpaUrl {
     final String raw = ipaUrl.trim();
     if (raw.isEmpty) return '';
-    if (mirrors.isNotEmpty && raw.startsWith('https://github.com/')) {
-      final String prefix = mirrors.first.endsWith('/')
-          ? mirrors.first
-          : '${mirrors.first}/';
-      return '$prefix$raw';
+    if (raw.startsWith('https://github.com/')) {
+      final List<String> candidates = mirrors.isNotEmpty
+          ? mirrors
+          : AppUpdateService.defaultMirrorPrefixes;
+      if (candidates.isNotEmpty) {
+        final String prefix = candidates.first.endsWith('/')
+            ? candidates.first
+            : '${candidates.first}/';
+        return '$prefix$raw';
+      }
     }
     return raw;
   }
@@ -165,6 +170,8 @@ class AppReleaseInfo {
     int sizeBytes = 0;
     String ipaUrl = '';
     int ipaSizeBytes = 0;
+    String liteIpaUrl = '';
+    int liteIpaSizeBytes = 0;
     final Object? assets = raw['assets'];
     if (assets is List) {
       for (final Object? item in assets) {
@@ -177,13 +184,23 @@ class AppReleaseInfo {
               sizeBytes = int.tryParse('${item['size'] ?? 0}') ?? 0;
             }
           } else if (name.endsWith('.ipa') && url.isNotEmpty) {
-            if (ipaUrl.isEmpty || name.contains('unsigned')) {
+            final int sz = int.tryParse('${item['size'] ?? 0}') ?? 0;
+            if (name.contains('lite')) {
+              if (liteIpaUrl.isEmpty) {
+                liteIpaUrl = url;
+                liteIpaSizeBytes = sz;
+              }
+            } else if (ipaUrl.isEmpty || name.contains('unsigned')) {
               ipaUrl = url;
-              ipaSizeBytes = int.tryParse('${item['size'] ?? 0}') ?? 0;
+              ipaSizeBytes = sz;
             }
           }
         }
       }
+    }
+    if (ipaUrl.isEmpty && liteIpaUrl.isNotEmpty) {
+      ipaUrl = liteIpaUrl;
+      ipaSizeBytes = liteIpaSizeBytes;
     }
     final String body = '${raw['body'] ?? ''}'.trim();
     final String shaFromBody = _extractSha256FromText(body);
@@ -787,7 +804,7 @@ class AppUpdateService {
       final PackageInfo info = await PackageInfo.fromPlatform();
       return info.version;
     } catch (_) {
-      return '1.0.0';
+      return kAppVersion;
     }
   }
 
@@ -971,11 +988,24 @@ class AppUpdateService {
 
     // 1) VPN 环境下直接并行竞速 Dart + Android 原生双通道，杜绝 18s+ 串行等待
     if (proxyInfo.hasVpn) {
-      final AppReleaseInfo? raced = await _raceDartAndNative(
+      AppReleaseInfo? raced = await _raceDartAndNative(
         sources,
         currentVersion: currentVersion,
       );
       if (raced != null) {
+        final bool onlyCdn =
+            raced.sourceLabel.contains('jsDelivr') ||
+            raced.sourceLabel.contains('CDN');
+        if (onlyCdn) {
+          final UpdateCheckResult ghRes = await _fallbackGitHubApi(
+            currentVersion,
+            hasVpn: true,
+          );
+          if (ghRes.release != null &&
+              compareSemver(ghRes.release!.tag, raced.tag) > 0) {
+            raced = ghRes.release!;
+          }
+        }
         final bool isNewer = compareSemver(raced.tag, currentVersion) > 0;
         _log.info(
           'update.check.vpn_race_hit',
@@ -1217,7 +1247,10 @@ class AppUpdateService {
         );
       }
       final ApkDownloadCandidate cand = candidates[i];
-      final File partFile = File('${dir.path}/ahpu_next_${safeTag}_$i.part');
+      final int attemptNonce = DateTime.now().microsecondsSinceEpoch;
+      final File partFile = File(
+        '${dir.path}/ahpu_next_${safeTag}_${i}_$attemptNonce.part',
+      );
       await _safeDelete(partFile);
 
       onProgress?.call(
@@ -1425,7 +1458,6 @@ class AppUpdateService {
     );
     int pending = sources.length;
     AppReleaseInfo? best;
-    bool hasFreshResponse = false;
     Timer? settleTimer;
 
     void cancelAllRemaining() {
@@ -1451,28 +1483,30 @@ class AppUpdateService {
       settleTimer = Timer(delay, completeWithBest);
     }
 
+    bool bestFromFresh = false;
+    bool bestFromAuth = false;
     void finishOne(
       AppReleaseInfo? result,
       ({String label, String url}) src,
     ) {
       if (result != null && !winner.isCompleted) {
-        final int cmp = best == null ? 1 : compareSemver(result.tag, best!.tag);
-        if (cmp > 0 ||
-            (cmp == 0 &&
-                result.hasValidSha256 &&
-                !(best?.hasValidSha256 ?? false))) {
-          best = result;
-        }
         final bool isCdn = isCdnCachedManifestSource(src.url);
         final bool isAuth = isAuthoritativeManifestSource(src.url);
-        if (!isCdn) {
-          hasFreshResponse = true;
+        final int cmp = best == null ? 1 : compareSemver(result.tag, best!.tag);
+        final bool betterSha =
+            result.hasValidSha256 && !(best?.hasValidSha256 ?? false);
+        final bool betterAuthority =
+            (isAuth && !bestFromAuth) || (!isCdn && !bestFromFresh);
+        if (cmp > 0 || (cmp == 0 && (betterSha || betterAuthority))) {
+          best = result;
+          bestFromFresh = !isCdn;
+          bestFromAuth = isAuth;
         }
         final bool foundNewer =
             best != null && compareSemver(best!.tag, currentVersion) > 0;
-        if (isAuth) {
+        if (bestFromAuth) {
           scheduleSettle(const Duration(milliseconds: 350));
-        } else if (hasFreshResponse && foundNewer) {
+        } else if (bestFromFresh && foundNewer) {
           scheduleSettle(const Duration(milliseconds: 500));
         } else if (settleTimer == null) {
           final Duration grace =
@@ -1551,7 +1585,6 @@ class AppUpdateService {
     final Completer<AppReleaseInfo?> winner = Completer<AppReleaseInfo?>();
     int pending = targets.length;
     AppReleaseInfo? best;
-    bool hasFreshResponse = false;
     Timer? settleTimer;
     final List<String> diagnostics = <String>[];
 
@@ -1575,29 +1608,31 @@ class AppUpdateService {
       settleTimer = Timer(delay, completeNow);
     }
 
+    bool bestFromFresh = false;
+    bool bestFromAuth = false;
     void finishOne(
       AppReleaseInfo? parsed,
       ({String label, String url, bool isGitHubApi}) target,
     ) {
       if (parsed != null && !winner.isCompleted) {
-        final int cmp = best == null ? 1 : compareSemver(parsed.tag, best!.tag);
-        if (cmp > 0 ||
-            (cmp == 0 &&
-                parsed.hasValidSha256 &&
-                !(best?.hasValidSha256 ?? false))) {
-          best = parsed;
-        }
         final bool isCdn = isCdnCachedManifestSource(target.url);
         final bool isAuth =
             target.isGitHubApi || isAuthoritativeManifestSource(target.url);
-        if (!isCdn) {
-          hasFreshResponse = true;
+        final int cmp = best == null ? 1 : compareSemver(parsed.tag, best!.tag);
+        final bool betterSha =
+            parsed.hasValidSha256 && !(best?.hasValidSha256 ?? false);
+        final bool betterAuthority =
+            (isAuth && !bestFromAuth) || (!isCdn && !bestFromFresh);
+        if (cmp > 0 || (cmp == 0 && (betterSha || betterAuthority))) {
+          best = parsed;
+          bestFromFresh = !isCdn;
+          bestFromAuth = isAuth;
         }
         final bool foundNewer =
             best != null && compareSemver(best!.tag, currentVersion) > 0;
-        if (isAuth) {
+        if (bestFromAuth) {
           scheduleSettle(const Duration(milliseconds: 350));
-        } else if (hasFreshResponse && foundNewer) {
+        } else if (bestFromFresh && foundNewer) {
           scheduleSettle(const Duration(milliseconds: 500));
         } else if (settleTimer == null) {
           final Duration grace =

@@ -214,9 +214,21 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     }
   }
 
+  String? _lastHandledSkinPath;
+  DateTime? _lastHandledSkinAt;
+  String? _lastSyncedWidgetPayload;
+
   void _handleIncomingSkinFile(String filePath) {
     final String trimmed = filePath.trim();
     if (!mounted || trimmed.isEmpty) return;
+    final DateTime now = DateTime.now();
+    if (_lastHandledSkinPath == trimmed &&
+        _lastHandledSkinAt != null &&
+        now.difference(_lastHandledSkinAt!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastHandledSkinPath = trimmed;
+    _lastHandledSkinAt = now;
     _router.go('/');
     unawaited(
       _router.push(
@@ -259,28 +271,61 @@ class _AhpuNextAppState extends State<AhpuNextApp>
   void _onCredentialChanged() {
     final String? sid = _authEngine.credential.value?.studentId;
     if (sid != null && sid != _lastBoundStudentId) {
+      final bool switchedAccount = _lastBoundStudentId != null;
       _lastBoundStudentId = sid;
-      _triggerStaggeredInitialSync(forceAcademic: true);
+      if (switchedAccount) {
+        unawaited(_clearUserScopedDataAndSync(forceResync: true));
+      } else {
+        _triggerStaggeredInitialSync(forceAcademic: true);
+      }
       if (widget.autoRefreshWeather) {
         _scheduleStartupBroadcastCheck();
       }
     } else if (sid == null) {
+      final bool wasBound = _lastBoundStudentId != null;
       _lastBoundStudentId = null;
       _initialSyncGen++;
       _broadcastInitTimer?.cancel();
+      if (wasBound) {
+        unawaited(_clearUserScopedDataAndSync(forceResync: false));
+      }
+    }
+  }
+
+  Future<void> _clearUserScopedDataAndSync({required bool forceResync}) async {
+    await Future.wait<void>(<Future<void>>[
+      _timetableController.clearUserData(),
+      _academicController.clearUserData(),
+      _secondClassController.clearUserData(),
+      _electricityController.clearUserData(),
+    ]);
+    if (!mounted) return;
+    _syncWidgetsNow();
+    if (forceResync) {
+      _triggerStaggeredInitialSync(forceAcademic: true, forceAll: true);
     }
   }
 
   /// 绑定成功或冷启动已绑定且无缓存时，按有序后台队列预同步二课、课表与学业概览（规避并发撞 CAS 与教务限流）。
-  void _triggerStaggeredInitialSync({required bool forceAcademic}) {
+  void _triggerStaggeredInitialSync({
+    required bool forceAcademic,
+    bool forceAll = false,
+  }) {
     if (!widget.autoRefreshWeather) return;
     final int gen = ++_initialSyncGen;
-    unawaited(_runInitialSyncQueue(gen: gen, forceAcademic: forceAcademic));
+    unawaited(
+      _runInitialSyncQueue(
+        gen: gen,
+        forceAcademic: forceAcademic,
+        forceAll: forceAll,
+      ),
+    );
   }
 
   Future<void> _runInitialSyncQueue({
     required int gen,
     required bool forceAcademic,
+    bool forceAll = false,
   }) async {
     bool isStale() =>
         !mounted ||
@@ -291,12 +336,12 @@ class _AhpuNextAppState extends State<AhpuNextApp>
 
     // 第一批：二课（非教务域名）与课表（教务）错开学业概览并发
     final List<Future<void>> firstWave = <Future<void>>[];
-    if (_secondClassController.overview == null) {
+    if (forceAll || _secondClassController.overview == null) {
       firstWave.add(
         _secondClassController.refreshOverview().catchError((Object _) {}),
       );
     }
-    if (_timetableController.snapshot == null) {
+    if (forceAll || _timetableController.snapshot == null) {
       firstWave.add(_timetableController.sync().catchError((Object _) {}));
     }
     if (firstWave.isNotEmpty) {
@@ -306,12 +351,12 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     if (isStale()) return;
 
     // 第二批：待课表同步完成后再拉取学业与成绩，避免教务入口并发冲突
-    if (forceAcademic || _academicController.snapshot == null) {
+    if (forceAll || forceAcademic || _academicController.snapshot == null) {
       await _academicController.refresh().catchError((Object _) {});
     }
   }
 
-  void _syncWidgetsNow() {
+  void _syncWidgetsNow({bool force = false}) {
     _widgetSyncTimer?.cancel();
     final String payload = encodeWidgetSyncPayload(
       timetable: _timetableController,
@@ -319,6 +364,10 @@ class _AhpuNextAppState extends State<AhpuNextApp>
       themeConfig: _themeController.config,
       electricity: _electricityController,
     );
+    if (!force && payload == _lastSyncedWidgetPayload) {
+      return;
+    }
+    _lastSyncedWidgetPayload = payload;
     unawaited(NativeBridge.instance.syncWidgets(payload));
   }
 
@@ -328,8 +377,10 @@ class _AhpuNextAppState extends State<AhpuNextApp>
   }
 
   void _persistTheme() {
-    unawaited(
-      _cache.put('settings', _themeCacheKey, _themeController.config.toJson()),
+    _cache.putDebounced(
+      'settings',
+      _themeCacheKey,
+      _themeController.config.toJson(),
     );
   }
 
@@ -337,14 +388,15 @@ class _AhpuNextAppState extends State<AhpuNextApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && widget.autoRefreshWeather) {
       unawaited(_weatherController.refresh());
-      _syncWidgetsNow();
+      _syncWidgetsNow(force: true);
       _startBroadcastPollTimer();
       if (_authEngine.credential.value != null) {
         unawaited(_checkSecondClassBroadcast(requestPermission: false));
       }
-    } else if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
-      // 上划回桌面看小组件瞬间立刻刷盘并触发 WidgetCenter.reloadAllTimelines
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // 仅在真正退后台时刷盘并触发小组件重载（避免 inactive + paused 双触发消耗 2 倍 WidgetKit 配额）
+      unawaited(_cache.flush('settings'));
       _syncWidgetsNow();
       _stopBroadcastPollTimer();
     }

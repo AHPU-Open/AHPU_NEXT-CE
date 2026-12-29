@@ -284,7 +284,9 @@ class _AppearancePageState extends State<AppearancePage> {
                                     ),
                                   );
                                 } on PrismSkinCatalogException catch (e) {
-                                  setSheetState(() => error = e.message);
+                                  if (ctx.mounted) {
+                                    setSheetState(() => error = e.message);
+                                  }
                                 }
                               },
                               child: const Text(

@@ -13,9 +13,6 @@ import '../../features/bulletin/bulletin_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
 import '../../features/electricity/electricity_models.dart';
 import '../../features/electricity/electricity_page.dart';
-import '../../features/second_class/second_class_broadcast_sheet.dart';
-import '../../features/second_class/second_class_controller.dart';
-import '../../features/second_class/second_class_models.dart';
 import '../../features/timetable/timetable_addons_models.dart';
 import '../../features/timetable/timetable_addons_store.dart';
 import '../../features/timetable/timetable_controller.dart';
@@ -53,10 +50,8 @@ class HomeTab extends StatefulWidget {
     required this.timetableController,
     required this.bulletinController,
     required this.useFloatingDock,
-    this.secondClassController,
     this.authEngine,
     this.enableAutoUpdateCheck = false,
-    this.enableSecondClassBroadcast = false,
   });
 
   final WeatherController weatherController;
@@ -64,14 +59,10 @@ class HomeTab extends StatefulWidget {
   final TimetableController timetableController;
   final BulletinController bulletinController;
   final bool useFloatingDock;
-  final SecondClassController? secondClassController;
   final AhpuAuthEngine? authEngine;
 
   /// 是否在冷启动后静默探测新发行版并弹出一次性更新提示窗（测试环境默认关闭）。
   final bool enableAutoUpdateCheck;
-
-  /// 是否在冷启动与切回前台时静默探测最新可报名二课活动并弹窗播报（测试环境默认关闭）。
-  final bool enableSecondClassBroadcast;
 
   @override
   State<HomeTab> createState() => _HomeTabState();
@@ -99,8 +90,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   ElectricityController get electricityController => widget.electricityController;
   TimetableController get timetableController => widget.timetableController;
   BulletinController get bulletinController => widget.bulletinController;
-  SecondClassController get _effectiveSecondClass =>
-      widget.secondClassController ?? SecondClassController.instance;
   bool get useFloatingDock => widget.useFloatingDock;
   AhpuAuthEngine? get authEngine => widget.authEngine;
 
@@ -159,10 +148,16 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
 
   void _startMinuteTimer() {
     _minuteTimer?.cancel();
-    _minuteTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-      if (mounted) {
-        setState(() => _now = DateTime.now());
-      }
+    final DateTime now = DateTime.now();
+    final int secondsToNextMinute = (60 - now.second).clamp(1, 60);
+    _minuteTimer = Timer(Duration(seconds: secondsToNextMinute), () {
+      if (!mounted) return;
+      setState(() => _now = DateTime.now());
+      _minuteTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (mounted) {
+          setState(() => _now = DateTime.now());
+        }
+      });
     });
   }
 
@@ -2181,8 +2176,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
             : bulletinController.items)
         .take(2)
         .toList(growable: false);
-    final List<SecondClassActivity> broadcastActs =
-        _effectiveSecondClass.latestBroadcastActivities;
 
     showPrismSheet<void>(
       context: context,
@@ -2376,73 +2369,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                         Icons.chevron_right_rounded,
                         size: 18,
                         color: p.onDangerContainer,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              if (broadcastActs.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 10),
-                PrismBlock(
-                  color: p.accentContainer,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    unawaited(
-                      showSecondClassBroadcastSheet(
-                        context,
-                        controller: _effectiveSecondClass,
-                        activities: broadcastActs,
-                        markSeen: false,
-                        onViewAllEligible: () {
-                          if (mounted) {
-                            unawaited(
-                              context.push(
-                                '/apps/second-class?tab=square&channel=eligible',
-                              ),
-                            );
-                          }
-                        },
-                      ),
-                    );
-                  },
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        Icons.campaign_rounded,
-                        size: 18,
-                        color: p.onAccentContainer,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              '二课最新可报名活动（${broadcastActs.length} 项）',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: PrismTypography.subheadline.copyWith(
-                                color: p.onAccentContainer,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              broadcastActs.first.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: PrismTypography.caption2.copyWith(
-                                color: p.onAccentContainer.withValues(
-                                  alpha: 0.85,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: p.onAccentContainer,
                       ),
                     ],
                   ),

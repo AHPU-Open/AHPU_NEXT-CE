@@ -546,25 +546,48 @@ class HttpPool {
     if (!followRedirects) return response;
 
     final List<RedirectRecord> history = <RedirectRecord>[];
+    String currentMethod = options.method;
+    Object? currentData = options.data;
+    String? currentContentType = options.contentType;
     for (int hop = 0; hop < maxRedirects && isRedirect(response.statusCode); hop++) {
       final String? location = response.headers.value(HttpHeaders.locationHeader);
       if (location == null || location.isEmpty) break;
-      final Uri nextUri = response.realUri.resolve(location.trim());
+      final Uri nextUri;
+      try {
+        nextUri = response.realUri.resolve(location.trim());
+      } on FormatException catch (err) {
+        throw DioException(
+          requestOptions: response.requestOptions,
+          response: response,
+          type: DioExceptionType.badResponse,
+          error: err,
+          message: 'Invalid redirect location: $location',
+        );
+      }
+      final bool preserveMethod =
+          response.statusCode == 307 || response.statusCode == 308;
+      final String nextMethod = preserveMethod ? currentMethod : 'GET';
+      final Object? nextData = (preserveMethod && nextMethod != 'GET')
+          ? currentData
+          : null;
+      final String? nextContentType = (preserveMethod && nextMethod != 'GET')
+          ? currentContentType
+          : null;
       history.add(
         RedirectRecord(
           response.statusCode ?? 302,
-          options.method,
+          currentMethod,
           nextUri,
         ),
       );
-      final String nextMethod =
-          (response.statusCode == 307 || response.statusCode == 308)
-          ? options.method
-          : 'GET';
+      currentMethod = nextMethod;
+      currentData = nextData;
+      currentContentType = nextContentType;
       final RequestOptions nextOptions = RequestOptions(
         path: nextUri.toString(),
         method: nextMethod,
-        data: nextMethod == 'GET' ? null : options.data,
+        data: nextData,
+        contentType: nextContentType,
         headers: <String, dynamic>{
           if (options.headers['User-Agent'] != null)
             'User-Agent': options.headers['User-Agent'],

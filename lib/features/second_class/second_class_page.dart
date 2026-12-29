@@ -9,7 +9,6 @@ import '../../core/auth/auth_exceptions.dart';
 import '../../core/design/prism.dart';
 import '../../core/native/native_bridge.dart';
 import '../../core/native/platform_helpers.dart';
-import 'second_class_broadcast_sheet.dart';
 import 'second_class_controller.dart';
 import 'second_class_detail_page.dart';
 import 'second_class_models.dart';
@@ -43,19 +42,14 @@ class SecondClassPage extends StatefulWidget {
 
 class _SecondClassPageState extends State<SecondClassPage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(
-    length: 3,
-    initialIndex: widget.initialTab.clamp(0, 2),
-    vsync: this,
-  );
+  late final TabController _tabs = TabController(length: 3, vsync: this);
   final TextEditingController _searchCtrl = TextEditingController();
 
   FiveEduCategory? _selectedCat;
   String? _selectedTerm;
   bool _noticesExpanded = false;
 
-  late SecondClassChannel _channel =
-      widget.initialChannel ?? SecondClassChannel.latest;
+  SecondClassChannel _channel = SecondClassChannel.latest;
   String _topicValue = '';
   String _topicLabel = '';
   FiveEduCategory? _squareCatFilter;
@@ -690,25 +684,6 @@ class _SecondClassPageState extends State<SecondClassPage>
       appBar: AppBar(
         title: const Text('第二课堂'),
         actions: <Widget>[
-          ListenableBuilder(
-            listenable: widget.controller,
-            builder: (BuildContext context, _) {
-              final bool checking = widget.controller.checkingBroadcast;
-              return IconButton(
-                tooltip: '可报名活动播报',
-                onPressed: checking
-                    ? null
-                    : () => unawaited(_triggerManualBroadcast()),
-                icon: checking
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.campaign_outlined),
-              );
-            },
-          ),
           IconButton(
             tooltip: '刷新当前页',
             onPressed: () {

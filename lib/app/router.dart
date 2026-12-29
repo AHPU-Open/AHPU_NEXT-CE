@@ -18,7 +18,6 @@ import '../features/library/library_controller.dart';
 import '../features/library/library_page.dart';
 import '../features/pe_test/pe_test_page.dart';
 import '../features/second_class/second_class_controller.dart';
-import '../features/second_class/second_class_models.dart';
 import '../features/second_class/second_class_page.dart';
 import '../features/services/campus_webview_page.dart';
 import '../features/timetable/timetable_controller.dart';
@@ -51,6 +50,24 @@ GoRouter buildAppRouter({
 }) {
   return GoRouter(
     initialLocation: '/',
+    errorBuilder: (BuildContext context, GoRouterState state) =>
+        PrismPageScaffold(
+          skinPage: PrismSkinPage.home,
+          appBar: AppBar(title: const Text('页面未找到')),
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Text('未识别的跳转地址'),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () => context.go('/'),
+                  child: const Text('返回首页'),
+                ),
+              ],
+            ),
+          ),
+        ),
     routes: <RouteBase>[
       GoRoute(
         path: '/',
@@ -87,11 +104,9 @@ GoRouter buildAppRouter({
                     electricityController: electricityController,
                     timetableController: timetableController,
                     bulletinController: bulletinController,
-                    secondClassController: secondClassController,
                     authEngine: authEngine,
                     useFloatingDock: dock,
                     enableAutoUpdateCheck: enableAutoUpdateCheck,
-                    enableSecondClassBroadcast: enableAutoUpdateCheck,
                   ),
                   StudyTab(
                     academicController: academicController,
@@ -105,7 +120,6 @@ GoRouter buildAppRouter({
                     netDetector: netDetector,
                     weatherController: weatherController,
                     timetableController: timetableController,
-                    secondClassController: secondClassController,
                   ),
                 ],
               );
@@ -176,10 +190,13 @@ GoRouter buildAppRouter({
       ),
       GoRoute(
         path: '/apps/electricity',
-        builder: (_, _) => ElectricityPage(
-          controller: electricityController,
-          lowBalanceThresholdYuan:
-              timetableController.settings.liveElectricityThresholdYuan,
+        builder: (_, _) => ListenableBuilder(
+          listenable: timetableController,
+          builder: (_, _) => ElectricityPage(
+            controller: electricityController,
+            lowBalanceThresholdYuan:
+                timetableController.settings.liveElectricityThresholdYuan,
+          ),
         ),
       ),
       GoRoute(

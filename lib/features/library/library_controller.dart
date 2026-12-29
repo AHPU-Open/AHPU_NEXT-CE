@@ -68,12 +68,13 @@ class LibraryController extends ChangeNotifier {
   int _page = 1;
   String? _error;
   int _total = 0;
+  bool _hasMore = false;
 
   List<LibraryBook> get books => List<LibraryBook>.unmodifiable(_books);
   bool get loading => _loading;
   String? get error => _error;
   int get total => _total;
-  bool get hasMore => _books.length < _total && _lastQuery.isNotEmpty;
+  bool get hasMore => _hasMore && _books.length < _total && _lastQuery.isNotEmpty;
 
   Future<void> loadMore() async {
     if (_loading || !hasMore) return;
@@ -127,9 +128,22 @@ class LibraryController extends ChangeNotifier {
       );
       if (mySeq != _reqSeq) return;
       final parsed = parseChaoxingSearch(res.data);
-      _books = page == 1 ? parsed.books : <LibraryBook>[..._books, ...parsed.books];
+      if (page == 1) {
+        _books = parsed.books;
+      } else {
+        final Set<String> seenIds = _books
+            .map((LibraryBook b) => b.recordId)
+            .where((String id) => id.isNotEmpty)
+            .toSet();
+        final List<LibraryBook> uniqueNew = <LibraryBook>[
+          for (final LibraryBook b in parsed.books)
+            if (b.recordId.isEmpty || seenIds.add(b.recordId)) b,
+        ];
+        _books = <LibraryBook>[..._books, ...uniqueNew];
+      }
       _total = parsed.total;
       _page = page;
+      _hasMore = parsed.books.isNotEmpty && _books.length < _total;
     } catch (error, stackTrace) {
       if (mySeq != _reqSeq) return;
       _error = '馆藏检索失败，请稍后重试';
