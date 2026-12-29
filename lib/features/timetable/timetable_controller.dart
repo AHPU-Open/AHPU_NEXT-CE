@@ -181,13 +181,43 @@ class TimetableController extends ChangeNotifier {
   Future<void> setShowNonCurrentWeek(bool value) =>
       updateSettings(_settings.copyWith(showNonCurrentWeek: value));
 
+  /// 清空当前绑定用户的课表、考试与同步日志缓存（保留外观/展示偏好设置）。
+  Future<void> clearUserData() async {
+    _snapshot = null;
+    _officialBackup = null;
+    _terms = <EamsTermOption>[];
+    _daySwaps = <TimetableDaySwap>[];
+    _changeLogs = <TimetableChangeLog>[];
+    _error = null;
+    notifyListeners();
+    await Future.wait<void>(<Future<void>>[
+      _cache.remove('timetable', 'snapshot'),
+      _cache.remove('timetable', 'official_backup'),
+      _cache.remove('timetable', 'terms'),
+      _cache.remove('timetable', 'day_swaps'),
+      _cache.remove('timetable', 'change_logs'),
+    ]);
+    unawaited(pushReminderSchedule());
+  }
+
   /// 返回指定自然日实际应上的排课列表（自动应用「整天调课」规则）。
   List<ScheduledClass> classesForDate(DateTime date) {
     final TimetableSnapshot? snap = _snapshot;
     if (snap == null) return const <ScheduledClass>[];
     final DateTime? effectiveDate = _resolveSwappedSourceDate(date);
     if (effectiveDate == null) return const <ScheduledClass>[];
-    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(effectiveDate);
+    DateTime? matchedStart;
+    for (final EamsTermOption t in _terms) {
+      if (t.termCode == snap.termCode && t.startDateTime != null) {
+        matchedStart = t.startDateTime;
+        break;
+      }
+    }
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForTermCode(
+      snap.termCode,
+      fallbackDate: effectiveDate,
+      customStartDate: matchedStart,
+    );
     final int week = sem.weekOf(effectiveDate);
     if (week < 1 || week > sem.maxWeeks) return const <ScheduledClass>[];
     return snap.classesOn(week: week, dayOfWeek: effectiveDate.weekday);
@@ -342,6 +372,7 @@ class TimetableController extends ChangeNotifier {
         currentSemesterId: '',
         examBatches: <({String id, String name})>[],
       );
+      bool entryRateLimited = false;
       for (int attempt = 0; attempt < 2; attempt++) {
         final Response<dynamic> entryRes = await _auth.execute(
           _courseContract,
@@ -353,11 +384,22 @@ class TimetableController extends ChangeNotifier {
           endpoint: _courseEntryPath,
         );
         final String html = '${entryRes.data ?? ''}';
+        entryRateLimited = _isRateLimitedHtml(html);
         ctx = EamsParser.parsePageContext(html);
-        if (ctx.ids.isNotEmpty && !_isRateLimitedHtml(html)) {
+        if (ctx.ids.isNotEmpty && !entryRateLimited) {
           break;
         }
         await Future<void>.delayed(const Duration(milliseconds: 1300));
+      }
+      if (ctx.ids.isEmpty || entryRateLimited) {
+        throw CampusServiceError(
+          entryRateLimited
+              ? '教务课表访问频率受限，请稍候 3 秒后重试（已保留本地缓存课表）'
+              : '教务课表入口暂未就绪，请稍后重试（已保留本地缓存课表）',
+          code: entryRateLimited ? 'eams_rate_limited' : 'eams_entry_missing_ids',
+          service: _courseContract.id,
+          endpoint: _courseEntryPath,
+        );
       }
 
       // 拉取可选学期列表
@@ -429,9 +471,32 @@ class TimetableController extends ChangeNotifier {
         endpoint: _courseTablePath,
       );
 
+      final String tableHtml = '${tableRes.data ?? ''}';
+      if (_isRateLimitedHtml(tableHtml)) {
+        throw CampusServiceError(
+          '教务课表请求频率受限，请稍后重试（已保留本地缓存课表）',
+          code: 'eams_rate_limited',
+          service: _courseContract.id,
+          endpoint: _courseTablePath,
+        );
+      }
+
       final List<CourseItem> remoteCourses = EamsParser.parseCourseTableHtml(
-        '${tableRes.data ?? ''}',
+        tableHtml,
       );
+      if (remoteCourses.isEmpty &&
+          _officialBackup != null &&
+          _officialBackup!.termCode == effectiveTerm &&
+          _officialBackup!.courses.isNotEmpty &&
+          !tableHtml.contains('TaskActivity') &&
+          !tableHtml.contains('courseTable')) {
+        throw CampusServiceError(
+          '教务课表返回内容异常，已自动保留原缓存课表，请稍后重试',
+          code: 'eams_table_unexpected_empty',
+          service: _courseContract.id,
+          endpoint: _courseTablePath,
+        );
+      }
       final bool sameTerm = _snapshot?.termCode == effectiveTerm;
       final List<ExamItem> prevManualExams = sameTerm
           ? _snapshot!.exams

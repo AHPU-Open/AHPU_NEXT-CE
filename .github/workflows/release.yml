@@ -6,11 +6,12 @@ on:
       - 'v*.*.*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     environment: release
     env:
       APP_EDITION: ${{ vars.APP_EDITION || 'official' }}
@@ -34,6 +35,16 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-cleanup: always
+
+      - name: Configure Gradle for CI
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          {
+            echo "org.gradle.caching=true"
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError"
+          } >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -42,8 +53,55 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Resolve Android NDK version
+        run: |
+          set -euo pipefail
+          NDK_VERSION="$(sed -n 's/.*val ndkVersion: String = "\([^"]*\)".*/\1/p' \
+            "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")"
+          test -n "$NDK_VERSION"
+          echo "NDK_VERSION=$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Cache Android NDK
+        uses: actions/cache@v5
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+          key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
+
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Static clean-room & security guards
+        run: |
+          set -euo pipefail
+          fail=0
+          scan() {
+            local label="$1"
+            local pattern="$2"
+            local allow="${3:-}"
+            local hits
+            hits=$(grep -rInE "$pattern" lib test android ios README.md PRIVACY.md 2>/dev/null || true)
+            if [ -n "$allow" ]; then
+              hits=$(printf '%s\n' "$hits" | grep -vE "$allow" || true)
+            fi
+            if [ -n "$hits" ]; then
+              echo "::error::$label"
+              printf '%s\n' "$hits"
+              fail=1
+            fi
+          }
+          scan "禁止明文 *.edu.cn 域名，请使用 CampusHosts hex 配置" '\.[a-z0-9-]+\.edu\.cn'
+          scan "禁止明文 202.19x 校园网 IP，请使用 CampusHosts hex 配置" '\b202\.1[0-9]{2}\.[0-9]'
+          scan "禁止明文 172.16.5.124 校内私网 IP，请使用 CampusHosts hex 配置" '\b172\.16\.5\.124\b'
+          scan "禁止出现疑似真实 12 位学号（仅允许测试白名单 202512340001）" '\b[0-9]{12}\b' '202512340001'
+          scan "禁止混入非本项目遗留标识符" '\bnuist\b|nuist-sta-app|nuistkey'
+          print_hits=$(grep -rInE '\b(print|debugPrint)\s*\(' lib 2>/dev/null | grep -v '^lib/core/logging/' || true)
+          if [ -n "$print_hits" ]; then
+            echo "::error::lib/ 业务代码禁止直接调用 print/debugPrint，请使用 AppLog"
+            printf '%s\n' "$print_hits"
+            fail=1
+          fi
+          exit "$fail"
 
       - name: Static guards
         run: |
@@ -105,6 +163,8 @@ jobs:
           fi
 
           MANIFEST_DUMP=$("$AAPT2" dump xmltree "$APK_PATH" --file AndroidManifest.xml)
+          EXPECTED_PKG="com.goesblank.ahpu_next${APP_ID_SUFFIX}"
+          grep -q "A: package=\"${EXPECTED_PKG}\"" <<<"$MANIFEST_DUMP"
           grep -q 'com.goesblank.ahpu_next.MainActivity' <<<"$MANIFEST_DUMP"
           grep -q 'com.goesblank.ahpu_next.DefaultIcon' <<<"$MANIFEST_DUMP"
           grep -q 'com.goesblank.ahpu_next.UpdateDownloadService' <<<"$MANIFEST_DUMP"
@@ -168,6 +228,8 @@ jobs:
 
   build-ios:
     runs-on: macos-15
+    timeout-minutes: 35
+    environment: release
     env:
       APP_EDITION: ${{ vars.APP_EDITION || 'official' }}
       APP_NAME: ${{ vars.APP_NAME || 'AHPU Next' }}
@@ -241,6 +303,36 @@ jobs:
           test -d "$APP_DIR/PlugIns/AhpuWidgetExtension.appex"
           file "$APP_DIR/PlugIns/AhpuWidgetExtension.appex/AhpuWidgetExtension" | grep -q 'arm64'
 
+          python3 - "$APP_DIR" <<'PY'
+          import os, pathlib, plistlib, sys
+
+          app_dir = pathlib.Path(sys.argv[1])
+          expected_bid = os.environ.get("IOS_BUNDLE_ID", "com.goesblank.ahpu-next").strip() or "com.goesblank.ahpu-next"
+          expected_group = os.environ.get("IOS_APP_GROUP", "group.com.goesblank.ahpu-next").strip() or "group.com.goesblank.ahpu-next"
+          with (app_dir / "Info.plist").open("rb") as f:
+              info = plistlib.load(f)
+          ver = str(info.get("CFBundleShortVersionString", "")).strip()
+          build = str(info.get("CFBundleVersion", "")).strip()
+          bid = str(info.get("CFBundleIdentifier", "")).strip()
+          ats = info.get("NSAppTransportSecurity", {})
+          domains = ats.get("NSExceptionDomains", {})
+          assert ver and build, "Missing version/build in Runner Info.plist"
+          assert bid == expected_bid, f"Bundle ID mismatch: {bid} != {expected_bid}"
+          assert info.get("NSSupportsLiveActivities") is True, "Missing NSSupportsLiveActivities"
+          assert expected_group in (info.get("ALTAppGroups") or []), f"Missing {expected_group} in ALTAppGroups"
+          assert ats.get("NSAllowsLocalNetworking") is True, "Missing NSAllowsLocalNetworking"
+          assert ats.get("NSAllowsArbitraryLoadsInWebContent") is True, "Missing NSAllowsArbitraryLoadsInWebContent"
+          assert len(domains) >= 5, f"Too few ATS exception domains: {len(domains)}"
+          assert (app_dir / "app_icon_alt@3x.png").is_file(), "Alternate icon missing from bundle root"
+          with (app_dir / "PlugIns" / "AhpuWidgetExtension.appex" / "Info.plist").open("rb") as f:
+              ext = plistlib.load(f)
+          assert ext.get("CFBundleIdentifier") == f"{expected_bid}.AhpuWidgetExtension"
+          assert str(ext.get("CFBundleShortVersionString", "")).strip() == ver
+          assert str(ext.get("CFBundleVersion", "")).strip() == build
+          assert ext.get("NSSupportsLiveActivities") is True
+          print(f"OK: Release Runner.app + AhpuWidgetExtension.appex verified ({bid} {ver}+{build}, ats={len(domains)})")
+          PY
+
           STAGE_DIR="$RUNNER_TEMP/ipa_stage"
           rm -rf "$STAGE_DIR"
           mkdir -p "$STAGE_DIR/Payload"
@@ -269,6 +361,13 @@ jobs:
   publish-release:
     needs: [build-android, build-ios]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -276,7 +375,7 @@ jobs:
           fetch-depth: 0
 
       - name: Download Android APK & iOS IPA artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v6
         with:
           path: release-artifacts
 
@@ -288,16 +387,33 @@ jobs:
           APP_AUTHOR: ${{ vars.APP_AUTHOR || 'GoesBlank' }}
         run: |
           set -euo pipefail
-          APK_PATH="release-artifacts/release-android-apk/app-release.apk"
-          IPA_PATH="release-artifacts/release-ios-ipa/ahpu-next-ios-unsigned.ipa"
-          test -f "$APK_PATH"
-          test -f "$IPA_PATH"
+          ls -laR release-artifacts || true
+          APK_PATH="$(find release-artifacts -type f -name '*.apk' | head -n 1 || true)"
+          IPA_PATH="$(find release-artifacts -type f -name 'ahpu-next-ios-unsigned.ipa' | head -n 1 || true)"
+          LITE_IPA_PATH="$(find release-artifacts -type f -name 'ahpu-next-ios-lite-unsigned.ipa' | head -n 1 || true)"
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "::error::Could not locate downloaded Release APK under release-artifacts/"
+            exit 1
+          fi
 
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           APK_SIZE=$(stat -c%s "$APK_PATH")
-          IPA_SHA256=$(sha256sum "$IPA_PATH" | awk '{print $1}')
-          IPA_SIZE=$(stat -c%s "$IPA_PATH")
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          HAS_IOS=0
+          IPA_SHA256=""
+          IPA_SIZE=0
+          LITE_IPA_SHA256=""
+          LITE_IPA_SIZE=0
+          if [ -n "$IPA_PATH" ] && [ -f "$IPA_PATH" ]; then
+            HAS_IOS=1
+            IPA_SHA256=$(sha256sum "$IPA_PATH" | awk '{print $1}')
+            IPA_SIZE=$(stat -c%s "$IPA_PATH")
+          fi
+          if [ -n "$LITE_IPA_PATH" ] && [ -f "$LITE_IPA_PATH" ]; then
+            LITE_IPA_SHA256=$(sha256sum "$LITE_IPA_PATH" | awk '{print $1}')
+            LITE_IPA_SIZE=$(stat -c%s "$LITE_IPA_PATH")
+          fi
 
           python3 tools/extract_changelog.py \
             --tag "$TAG_NAME" \
@@ -319,36 +435,39 @@ jobs:
             else
               NOTES=$(git log --pretty=format:"- %s" -n 15)
             fi
+            printf '%s\n' "$NOTES" > release_notes_raw.md
             printf '%s\n\nSHA-256: `%s`\n' "$NOTES" "$APK_SHA256" > release_body.md
           fi
 
-          # 追加 iOS 未签名 IPA 校验与侧载指引至 Release 正文
-          LITE_IPA_PATH="release-artifacts/release-ios-ipa/ahpu-next-ios-lite-unsigned.ipa"
-          LITE_IPA_SHA256=$(sha256sum "$LITE_IPA_PATH" | awk '{print $1}')
-          {
-            echo ""
-            echo "### iOS 未签名侧载版（iOS 15.0+，灵动岛需 iOS 16.2+）"
-            echo "- **完整版（含 WidgetKit 双桌面小组件「课表 + 本周总览」与 ActivityKit 灵动岛）**：\`ahpu-next-ios-unsigned.ipa\`（$((IPA_SIZE / 1024 / 1024)) MB）"
-            echo "  - SHA-256：\`${IPA_SHA256}\`"
-            echo "- **精简版（无扩展目标，适配 LiveContainer / 免费账号 App ID 紧张场景）**：\`ahpu-next-ios-lite-unsigned.ipa\`"
-            echo "  - SHA-256：\`${LITE_IPA_SHA256}\`"
-            echo "- SideStore / AltStore 国内加速源：\`https://fastly.jsdelivr.net/gh/${REPO_SLUG}@release-meta/altstore-source-cn.json\`"
-            echo "- 完整安装与 SideInstaller 分流教程见 [docs/IOS_INSTALL_GUIDE.md](https://github.com/${REPO_SLUG}/blob/main/docs/IOS_INSTALL_GUIDE.md)"
-          } >> release_body.md
+          if [ "$HAS_IOS" = "1" ]; then
+            IPA_MB=$(python3 -c "print(f'{int(${IPA_SIZE}) / 1048576:.1f} MB')")
+            LITE_MB=$(python3 -c "print(f'{int(${LITE_IPA_SIZE}) / 1048576:.1f} MB')" 2>/dev/null || echo "")
+            {
+              echo ""
+              echo "### iOS 未签名侧载版（iOS 15.0+，灵动岛需 iOS 16.2+）"
+              echo "- **完整版（含 WidgetKit 双桌面小组件「课表 + 本周总览」与 ActivityKit 灵动岛）**：\`ahpu-next-ios-unsigned.ipa\`（${IPA_MB}）"
+              echo "  - SHA-256：\`${IPA_SHA256}\`"
+              if [ -n "$LITE_IPA_SHA256" ]; then
+                echo "- **精简版（无扩展目标，适配 LiveContainer / 免费账号 App ID 紧张场景）**：\`ahpu-next-ios-lite-unsigned.ipa\`（${LITE_MB}）"
+                echo "  - SHA-256：\`${LITE_IPA_SHA256}\`"
+              fi
+              echo "- SideStore / AltStore 国内加速源：\`https://fastly.jsdelivr.net/gh/${REPO_SLUG}@release-meta/altstore-source-cn.json\`"
+              echo "- 完整安装与 SideInstaller 分流教程见 [docs/IOS_INSTALL_GUIDE.md](https://github.com/${REPO_SLUG}/blob/main/docs/IOS_INSTALL_GUIDE.md)"
+            } >> release_body.md
 
-          # 生成并严格比对 Info.plist version/buildVersion 的直连 + 国内双份 AltStore 订阅源
-          python3 tools/generate_altstore_source.py \
-            --tag "$TAG_NAME" \
-            --repo "$REPO_SLUG" \
-            --app-name "$APP_NAME" \
-            --developer "$APP_AUTHOR" \
-            --ipa "$IPA_PATH" \
-            --notes-file release_notes_raw.md \
-            --published-at "$PUBLISHED_AT" \
-            --out-direct altstore-source.json \
-            --out-cn altstore-source-cn.json
+            python3 tools/generate_altstore_source.py \
+              --tag "$TAG_NAME" \
+              --repo "$REPO_SLUG" \
+              --app-name "$APP_NAME" \
+              --developer "$APP_AUTHOR" \
+              --ipa "$IPA_PATH" \
+              --notes-file release_notes_raw.md \
+              --published-at "$PUBLISHED_AT" \
+              --out-direct altstore-source.json \
+              --out-cn altstore-source-cn.json
+          fi
 
-          export APK_SHA256 APK_SIZE IPA_SHA256 IPA_SIZE PUBLISHED_AT NOTES APP_NAME
+          export APK_SHA256 APK_SIZE HAS_IOS IPA_SHA256 IPA_SIZE PUBLISHED_AT NOTES APP_NAME
           python3 - <<'PY'
           import json, os
 
@@ -357,8 +476,9 @@ jobs:
           app_name = os.environ.get("APP_NAME", "AHPU Next").strip() or "AHPU Next"
           apk_sha = os.environ["APK_SHA256"].strip().lower()
           apk_size = int(os.environ["APK_SIZE"])
-          ipa_sha = os.environ["IPA_SHA256"].strip().lower()
-          ipa_size = int(os.environ["IPA_SIZE"])
+          has_ios = os.environ.get("HAS_IOS") == "1"
+          ipa_sha = os.environ.get("IPA_SHA256", "").strip().lower()
+          ipa_size = int(os.environ.get("IPA_SIZE") or 0)
           pub = os.environ["PUBLISHED_AT"].strip()
           notes = os.environ.get("NOTES", "").strip()
           body = f"{notes}\n\nSHA-256: `{apk_sha}`" if notes else f"SHA-256: `{apk_sha}`"
@@ -373,11 +493,11 @@ jobs:
               "htmlUrl": f"https://github.com/{repo}/releases/tag/{tag}",
               "sha256": apk_sha,
               "sizeBytes": apk_size,
-              "ipaUrl": f"https://github.com/{repo}/releases/download/{tag}/ahpu-next-ios-unsigned.ipa",
-              "ipaSha256": ipa_sha,
-              "ipaSizeBytes": ipa_size,
-              "altStoreSourceUrl": f"https://cdn.jsdelivr.net/gh/{repo}@release-meta/altstore-source.json",
-              "altStoreSourceCnUrl": f"https://fastly.jsdelivr.net/gh/{repo}@release-meta/altstore-source-cn.json",
+              "ipaUrl": f"https://github.com/{repo}/releases/download/{tag}/ahpu-next-ios-unsigned.ipa" if has_ios else "",
+              "ipaSha256": ipa_sha if has_ios else "",
+              "ipaSizeBytes": ipa_size if has_ios else 0,
+              "altStoreSourceUrl": f"https://cdn.jsdelivr.net/gh/{repo}@release-meta/altstore-source.json" if has_ios else "",
+              "altStoreSourceCnUrl": f"https://fastly.jsdelivr.net/gh/{repo}@release-meta/altstore-source-cn.json" if has_ios else "",
               "isPrerelease": "-" in tag,
               "mirrors": [
                   "https://gh-proxy.com/",
@@ -390,36 +510,87 @@ jobs:
           PY
           cat latest.json
 
+          rm -rf release-upload
+          mkdir -p release-upload
+          cp "$APK_PATH" release-upload/app-release.apk
+          cp latest.json release-upload/latest.json
+          if [ "$HAS_IOS" = "1" ]; then
+            cp "$IPA_PATH" release-upload/ahpu-next-ios-unsigned.ipa
+            if [ -n "$LITE_IPA_PATH" ] && [ -f "$LITE_IPA_PATH" ]; then
+              cp "$LITE_IPA_PATH" release-upload/ahpu-next-ios-lite-unsigned.ipa
+            fi
+            if [ -f altstore-source.json ]; then
+              cp altstore-source.json release-upload/altstore-source.json
+            fi
+            if [ -f altstore-source-cn.json ]; then
+              cp altstore-source-cn.json release-upload/altstore-source-cn.json
+            fi
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ vars.APP_NAME || 'AHPU Next' }} ${{ github.ref_name }}
           body_path: release_body.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: false
-          files: |
-            release-artifacts/release-android-apk/app-release.apk
-            release-artifacts/release-ios-ipa/ahpu-next-ios-unsigned.ipa
-            release-artifacts/release-ios-ipa/ahpu-next-ios-lite-unsigned.ipa
-            latest.json
-            altstore-source.json
-            altstore-source-cn.json
+          files: release-upload/*
 
       - name: Sync manifests to release-meta branch & purge CDN
+        if: ${{ !contains(github.ref_name, '-') }}
         env:
           REPO_SLUG: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TMP_DIR=$(mktemp -d)
-          cp latest.json altstore-source.json altstore-source-cn.json "$TMP_DIR/"
           cd "$TMP_DIR"
           git init -b release-meta
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add latest.json altstore-source.json altstore-source-cn.json
-          git commit -m "chore(release): update Android & iOS manifests for ${TAG_NAME}"
           git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${REPO_SLUG}.git"
-          git push --force origin release-meta
+          if git fetch --depth=1 origin release-meta 2>/dev/null; then
+            git checkout -B release-meta FETCH_HEAD
+          fi
+
+          # 防止旧版 hotfix tag 回退覆盖现有更新通道
+          if [ -f latest.json ]; then
+            SHOULD_UPDATE=$(python3 - "$TAG_NAME" <<'PY'
+          import json, re, sys
+
+          def parse_ver(s):
+              core = s.lstrip("vV").split("-", 1)[0]
+              nums = [int(x) for x in re.findall(r"\d+", core)[:3]]
+              while len(nums) < 3:
+                  nums.append(0)
+              return tuple(nums)
+
+          cur = json.load(open("latest.json", encoding="utf-8")).get("tag", "")
+          nxt = sys.argv[1]
+          print("1" if parse_ver(nxt) >= parse_ver(cur) else "0")
+          PY
+            )
+            if [ "$SHOULD_UPDATE" != "1" ]; then
+              echo "::notice::Skipping release-meta sync because ${TAG_NAME} is older than existing release-meta."
+              exit 0
+            fi
+          fi
+
+          cp "$GITHUB_WORKSPACE/latest.json" ./latest.json
+          git add latest.json
+          if [ -f "$GITHUB_WORKSPACE/altstore-source.json" ]; then
+            cp "$GITHUB_WORKSPACE/altstore-source.json" ./altstore-source.json
+            git add altstore-source.json
+          fi
+          if [ -f "$GITHUB_WORKSPACE/altstore-source-cn.json" ]; then
+            cp "$GITHUB_WORKSPACE/altstore-source-cn.json" ./altstore-source-cn.json
+            git add altstore-source-cn.json
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): update Android & iOS manifests for ${TAG_NAME}"
+            git push origin release-meta
+          fi
           for f in latest.json altstore-source.json altstore-source-cn.json; do
             curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@release-meta/${f}" || true
             curl -fsSL "https://fastly.jsdelivr.net/gh/${REPO_SLUG}@release-meta/${f}" >/dev/null || true

@@ -234,9 +234,9 @@ struct AhpuTimetableWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: kind, provider: AhpuTimetableProvider()) { entry in
       AhpuTimetableWidgetView(entry: entry)
-        .widgetURL(URL(string: "ahpunext://timetable"))
+        .widgetURL(URL(string: "\(AhpuSharedStore.urlScheme)://timetable"))
     }
-    .configurationDisplayName("AHPU Next 课表")
+    .configurationDisplayName("\(AhpuSharedStore.appDisplayName) 课表")
     .description("支持 2×2 双风格、4×2/4×4 焦点时间轴 / 今明双栏 / 极简清单、考试倒计时、校园天气与皮肤壁纸。")
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     .ahpuContentMarginsDisabled()

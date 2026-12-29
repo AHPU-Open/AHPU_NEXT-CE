@@ -72,15 +72,20 @@ class AppReleaseInfo {
 
   String get normalizedSha256 => sha256.trim().toLowerCase();
 
-  /// 返回带国内镜像加速的 IPA 链接（用于 Loopback VPN 下拉取兜底；无镜像时退回直链）。
+  /// 返回带国内镜像加速的 IPA 链接（用于 Loopback VPN 下拉取兜底；无镜像时自动回落内置加速前缀）。
   String get mirroredIpaUrl {
     final String raw = ipaUrl.trim();
     if (raw.isEmpty) return '';
-    if (mirrors.isNotEmpty && raw.startsWith('https://github.com/')) {
-      final String prefix = mirrors.first.endsWith('/')
-          ? mirrors.first
-          : '${mirrors.first}/';
-      return '$prefix$raw';
+    if (raw.startsWith('https://github.com/')) {
+      final List<String> candidates = mirrors.isNotEmpty
+          ? mirrors
+          : AppUpdateService.defaultMirrorPrefixes;
+      if (candidates.isNotEmpty) {
+        final String prefix = candidates.first.endsWith('/')
+            ? candidates.first
+            : '${candidates.first}/';
+        return '$prefix$raw';
+      }
     }
     return raw;
   }
@@ -165,6 +170,8 @@ class AppReleaseInfo {
     int sizeBytes = 0;
     String ipaUrl = '';
     int ipaSizeBytes = 0;
+    String liteIpaUrl = '';
+    int liteIpaSizeBytes = 0;
     final Object? assets = raw['assets'];
     if (assets is List) {
       for (final Object? item in assets) {
@@ -177,13 +184,23 @@ class AppReleaseInfo {
               sizeBytes = int.tryParse('${item['size'] ?? 0}') ?? 0;
             }
           } else if (name.endsWith('.ipa') && url.isNotEmpty) {
-            if (ipaUrl.isEmpty || name.contains('unsigned')) {
+            final int sz = int.tryParse('${item['size'] ?? 0}') ?? 0;
+            if (name.contains('lite')) {
+              if (liteIpaUrl.isEmpty) {
+                liteIpaUrl = url;
+                liteIpaSizeBytes = sz;
+              }
+            } else if (ipaUrl.isEmpty || name.contains('unsigned')) {
               ipaUrl = url;
-              ipaSizeBytes = int.tryParse('${item['size'] ?? 0}') ?? 0;
+              ipaSizeBytes = sz;
             }
           }
         }
       }
+    }
+    if (ipaUrl.isEmpty && liteIpaUrl.isNotEmpty) {
+      ipaUrl = liteIpaUrl;
+      ipaSizeBytes = liteIpaSizeBytes;
     }
     final String body = '${raw['body'] ?? ''}'.trim();
     final String shaFromBody = _extractSha256FromText(body);
@@ -787,7 +804,7 @@ class AppUpdateService {
       final PackageInfo info = await PackageInfo.fromPlatform();
       return info.version;
     } catch (_) {
-      return '1.0.0';
+      return kAppVersion;
     }
   }
 

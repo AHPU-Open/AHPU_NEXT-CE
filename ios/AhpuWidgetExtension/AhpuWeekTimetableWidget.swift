@@ -14,9 +14,9 @@ struct AhpuWeekTimetableWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: kind, provider: AhpuTimetableProvider()) { entry in
       AhpuWeekTimetableWidgetView(entry: entry)
-        .widgetURL(URL(string: "ahpunext://timetable"))
+        .widgetURL(URL(string: "\(AhpuSharedStore.urlScheme)://timetable"))
     }
-    .configurationDisplayName("AHPU Next 本周总览")
+    .configurationDisplayName("\(AhpuSharedStore.appDisplayName) 本周总览")
     .description("全周课程 Bento 清单与彩色周网格视图（支持 iPhone 大号与 iPad 超大号小组件）。")
     .supportedFamilies(supportedWeekFamilies())
     .ahpuContentMarginsDisabled()

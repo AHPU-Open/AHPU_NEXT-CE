@@ -94,6 +94,23 @@ class AcademicController extends ChangeNotifier {
     }
   }
 
+  /// 清空当前绑定用户的学业与成绩快照缓存（账号解绑/切换时调用）。
+  Future<void> clearUserData() async {
+    _snapshot = null;
+    _error = null;
+    _seenScoreKeys = <String>{};
+    _seenKeysInitialized = false;
+    _prevGpa = null;
+    _newlyPublishedKeys = <String>{};
+    _gpaDelta = null;
+    notifyListeners();
+    await Future.wait<void>(<Future<void>>[
+      _cache.remove('academic', 'snapshot'),
+      _cache.remove('academic', _seenScoreKeysKey),
+      _cache.remove('academic', _prevGpaKey),
+    ]);
+  }
+
   /// 将当前已同步的全部成绩标记为已阅，刷新基准键集与基准 GPA 并清除 NEW 提示。
   Future<void> markNewScoresSeen() async {
     final AcademicSnapshot? snap = _snapshot;

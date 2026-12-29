@@ -19,8 +19,9 @@ android {
     val signingStorePassword = System.getenv("KEYSTORE_PASSWORD")
     val signingKeyAlias = System.getenv("KEY_ALIAS")
     val signingKeyPassword = System.getenv("KEY_PASSWORD")
-    val debugApplicationIdSuffix = System.getenv("APP_ID_SUFFIX") ?: ".debug"
-    val releaseApplicationIdSuffix = System.getenv("APP_ID_SUFFIX")?.takeIf { it.isNotBlank() }
+    val editionSuffix = System.getenv("APP_ID_SUFFIX")?.takeIf { it.isNotBlank() } ?: ""
+    val debugApplicationIdSuffix = "${editionSuffix}.debug"
+    val releaseApplicationIdSuffix = editionSuffix.takeIf { it.isNotEmpty() }
     val resolvedAppLabel = System.getenv("APP_LABEL")?.takeIf { it.isNotBlank() } ?: "AHPU Next"
 
     compileOptions {

@@ -25,11 +25,44 @@ enum AhpuSharedStore {
   static let skinStickerFilename = "ahpu_skin_sticker.png"
   static let skinAvatarFilename = "ahpu_skin_avatar.png"
 
+  private static func hostAppBundle() -> Bundle? {
+    if Bundle.main.bundleURL.pathExtension.lowercased() == "appex" {
+      let hostAppUrl = Bundle.main.bundleURL
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+      return Bundle(url: hostAppUrl)
+    }
+    return Bundle.main
+  }
+
+  /// 当前风味（官方版 / 社区版 CE）对应的 URL Scheme（优先读 Info.plist `CFBundleURLTypes`）。
+  static var urlScheme: String {
+    if let urlTypes = hostAppBundle()?.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] {
+      for item in urlTypes {
+        if let schemes = item["CFBundleURLSchemes"] as? [String],
+           let first = schemes.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !first.isEmpty {
+          return first
+        }
+      }
+    }
+    return "ahpunext"
+  }
+
+  /// 当前风味展示名（如 `AHPU Next` 或 `AHPU Next CE`）。
+  static var appDisplayName: String {
+    if let name = hostAppBundle()?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmed.isEmpty { return trimmed }
+    }
+    return "AHPU Next"
+  }
+
   /// 收集全部候选 App Group ID：
   /// 1. 当前 Bundle（主 App 或扩展自身）的 `ALTAppGroups`；
   /// 2. 若运行在 `.appex` 扩展内，同步读取宿主 `Runner.app` 的 `ALTAppGroups`
   ///    （SideStore / AltStore / SideInstaller 重签时可能仅改写主 App 的 Info.plist）；
-  /// 3. 默认 `group.com.goesblank.ahpu-next`。
+  /// 3. 仅当未声明任何 `ALTAppGroups` 时回落默认 `group.com.goesblank.ahpu-next`（防 CE 污染本体容器）。
   static func candidateAppGroupIds() -> [String] {
     var candidates: [String] = []
     func appendGroups(from bundle: Bundle?) {
@@ -48,13 +81,10 @@ enum AhpuSharedStore {
 
     // 扩展位于 Runner.app/PlugIns/AhpuWidgetExtension.appex，回溯两级读取宿主 App Info.plist
     if Bundle.main.bundleURL.pathExtension.lowercased() == "appex" {
-      let hostAppUrl = Bundle.main.bundleURL
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-      appendGroups(from: Bundle(url: hostAppUrl))
+      appendGroups(from: hostAppBundle())
     }
 
-    if !candidates.contains(defaultGroupId) {
+    if candidates.isEmpty {
       candidates.append(defaultGroupId)
     }
     return candidates
@@ -92,12 +122,10 @@ enum AhpuSharedStore {
       let file = dir.appendingPathComponent(payloadFilename)
       try? json.data(using: .utf8)?.write(to: file, options: .atomic)
     }
-    // 2) 同步写入全部候选 App Group suite 与本进程标准存储，兼容云端模拟器与侧载环境
-    for gid in candidateAppGroupIds() {
-      if let suite = UserDefaults(suiteName: gid) {
-        suite.set(json, forKey: payloadKey)
-        suite.synchronize()
-      }
+    // 2) 仅写入当前有效 App Group suite（或首选候选）与本进程标准存储，避免 CE 跨风味污染与 cfprefsd 报错
+    if let targetGid = activeAppGroupId() ?? candidateAppGroupIds().first,
+       let suite = UserDefaults(suiteName: targetGid) {
+      suite.set(json, forKey: payloadKey)
     }
     UserDefaults.standard.set(json, forKey: payloadKey)
     #if canImport(UIKit)

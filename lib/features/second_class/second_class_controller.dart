@@ -95,6 +95,31 @@ class SecondClassController extends ChangeNotifier {
   String? get mineError => _mineError;
   String? get error => _error;
 
+  /// 清空当前绑定用户的二课学分总览、活动与钉选日程缓存（保留预警配置与课表联动开关）。
+  Future<void> clearUserData() async {
+    _overview = null;
+    _squareActivities = <SecondClassActivity>[];
+    _myActivities = <SecondClassActivity>[];
+    _topics = <SecondClassTopic>[];
+    _approvals = <SecondClassApproval>[];
+    _pinnedEvents = <SecondClassSchedulePin>[];
+    _squarePage = 0;
+    _hasMoreSquare = true;
+    _myPage = 0;
+    _hasMoreMine = false;
+    _mineReqSeq++;
+    _approvalsReqSeq++;
+    _overviewError = null;
+    _squareError = null;
+    _mineError = null;
+    _error = null;
+    notifyListeners();
+    await Future.wait<void>(<Future<void>>[
+      _cache.remove('second_class', 'overview'),
+      _cache.remove('second_class', 'pinned_events'),
+    ]);
+  }
+
   /// 从热缓存同步预热学分总览、预警配置与已钉选课表的二课日程。
   void hydrateSync() {
     final Object? rawOv = _cache.getSync<Object>('second_class', 'overview');

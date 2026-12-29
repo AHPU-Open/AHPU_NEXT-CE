@@ -1344,8 +1344,7 @@ class AhpuAuthEngine {
         body.contains('用户名或密码错误') ||
         body.contains('密码错误') ||
         body.contains('账号被锁定') ||
-        body.contains('冻结') ||
-        statusCode == 401) {
+        body.contains('冻结')) {
       status.value = AuthStatus.credentialError;
       throw CampusCredentialError(
         '学号或统一身份认证密码错误（或账号已被锁定），请核对后重新绑定',
@@ -1361,6 +1360,15 @@ class AhpuAuthEngine {
       throw CampusAuthError(
         '统一身份认证要求输入验证码，请点击网页补签',
         code: 'captcha_required',
+        stage: 'cas.submit',
+        statusCode: statusCode,
+      );
+    }
+    if (statusCode == 401) {
+      status.value = AuthStatus.credentialError;
+      throw CampusCredentialError(
+        '学号或统一身份认证密码错误（或账号已被锁定），请核对后重新绑定',
+        code: 'invalid_credentials',
         stage: 'cas.submit',
         statusCode: statusCode,
       );

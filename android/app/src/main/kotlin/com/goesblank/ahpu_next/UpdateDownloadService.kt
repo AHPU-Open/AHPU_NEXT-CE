@@ -15,28 +15,27 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 应用内更新后台下载前台保活服务与系统通知栏进度/直装控制器。
  *
- * - 下载进行中时以前台 `dataSync` 服务保活并展示实时进度条，切后台不中断；
- * - 下载完成后自动停止前台服务，并推送可点击直装的高优先级通知（经 FileProvider 唤起系统安装器）。
+ * - 下载启动时以前台 `dataSync` 服务保活，后续每 450 ms 进度刷新直接复用 `NotificationManager.notify`，
+ *   避免 Android 12–16 退后台后重复调用 `startForegroundService()` 触发 `ForegroundServiceStartNotAllowedException`；
+ * - 下载完成/失败/取消时直接调用 `stopService()` 并清理进行中通知，杜绝占位前台通知竞态残留。
  */
 class UpdateDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        isRunning.set(true)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         UpdateDownloadNotifier.ensureChannels(applicationContext)
         if (intent == null || intent.action == ACTION_STOP) {
-            val stopPlaceholder = UpdateDownloadNotifier.buildProgressNotification(
-                context = applicationContext,
-                title = "正在完成更新",
-                body = "",
-                progress = 0,
-                maxProgress = 1,
-                indeterminate = true,
-            )
-            startForegroundCompat(stopPlaceholder)
+            isRunning.set(false)
             stopForegroundCompat()
             stopSelf(startId)
             return START_NOT_STICKY
@@ -59,6 +58,7 @@ class UpdateDownloadService : Service() {
 
         val started = startForegroundCompat(notification)
         if (!started) {
+            isRunning.set(false)
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             runCatching { nm?.notify(ONGOING_NOTIF_ID, notification) }
             stopSelf(startId)
@@ -67,11 +67,13 @@ class UpdateDownloadService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        isRunning.set(false)
         stopForegroundCompat()
         stopSelf(startId)
     }
 
     override fun onDestroy() {
+        isRunning.set(false)
         stopForegroundCompat()
         super.onDestroy()
     }
@@ -101,6 +103,7 @@ class UpdateDownloadService : Service() {
     }
 
     companion object {
+        val isRunning = AtomicBoolean(false)
         const val ACTION_UPDATE = "com.goesblank.ahpu_next.ACTION_UPDATE_DOWNLOAD_PROGRESS"
         const val ACTION_STOP = "com.goesblank.ahpu_next.ACTION_UPDATE_DOWNLOAD_STOP"
         const val EXTRA_TITLE = "title"
@@ -156,28 +159,42 @@ object UpdateDownloadNotifier {
         when (state) {
             "downloading", "verifying" -> {
                 nm.cancel(DONE_NOTIF_ID)
-                val svcIntent = Intent(appCtx, UpdateDownloadService::class.java).apply {
-                    action = UpdateDownloadService.ACTION_UPDATE
-                    putExtra(UpdateDownloadService.EXTRA_TITLE, title)
-                    putExtra(UpdateDownloadService.EXTRA_BODY, body)
-                    putExtra(UpdateDownloadService.EXTRA_PROGRESS, progress.coerceAtLeast(0))
-                    putExtra(UpdateDownloadService.EXTRA_MAX_PROGRESS, maxProgress.coerceAtLeast(1))
-                    putExtra(UpdateDownloadService.EXTRA_INDETERMINATE, indeterminate)
-                }
-                val started = runCatching {
-                    ContextCompat.startForegroundService(appCtx, svcIntent)
-                    true
-                }.getOrDefault(false)
-                if (!started) {
+                val safeProgress = progress.coerceAtLeast(0)
+                val safeMax = maxProgress.coerceAtLeast(1)
+                if (UpdateDownloadService.isRunning.get()) {
                     val notif = buildProgressNotification(
                         context = appCtx,
                         title = title,
                         body = body,
-                        progress = progress,
-                        maxProgress = maxProgress,
+                        progress = safeProgress,
+                        maxProgress = safeMax,
                         indeterminate = indeterminate,
                     )
                     runCatching { nm.notify(UpdateDownloadService.ONGOING_NOTIF_ID, notif) }
+                } else {
+                    val svcIntent = Intent(appCtx, UpdateDownloadService::class.java).apply {
+                        action = UpdateDownloadService.ACTION_UPDATE
+                        putExtra(UpdateDownloadService.EXTRA_TITLE, title)
+                        putExtra(UpdateDownloadService.EXTRA_BODY, body)
+                        putExtra(UpdateDownloadService.EXTRA_PROGRESS, safeProgress)
+                        putExtra(UpdateDownloadService.EXTRA_MAX_PROGRESS, safeMax)
+                        putExtra(UpdateDownloadService.EXTRA_INDETERMINATE, indeterminate)
+                    }
+                    val started = runCatching {
+                        ContextCompat.startForegroundService(appCtx, svcIntent)
+                        true
+                    }.getOrDefault(false)
+                    if (!started) {
+                        val notif = buildProgressNotification(
+                            context = appCtx,
+                            title = title,
+                            body = body,
+                            progress = safeProgress,
+                            maxProgress = safeMax,
+                            indeterminate = indeterminate,
+                        )
+                        runCatching { nm.notify(UpdateDownloadService.ONGOING_NOTIF_ID, notif) }
+                    }
                 }
             }
 
@@ -247,17 +264,9 @@ object UpdateDownloadNotifier {
     }
 
     private fun stopService(context: Context) {
-        val stopIntent = Intent(context, UpdateDownloadService::class.java).apply {
-            action = UpdateDownloadService.ACTION_STOP
-        }
-        val sent = runCatching {
-            context.startService(stopIntent)
-            true
-        }.getOrDefault(false)
-        if (!sent) {
-            runCatching {
-                context.stopService(Intent(context, UpdateDownloadService::class.java))
-            }
+        UpdateDownloadService.isRunning.set(false)
+        runCatching {
+            context.stopService(Intent(context, UpdateDownloadService::class.java))
         }
     }
 
